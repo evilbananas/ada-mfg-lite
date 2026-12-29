@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <vector>
 
+#include "../src/gpu.hpp"
 #include "../src/unlock.hpp"
 
 namespace {
@@ -167,6 +168,10 @@ void CheckPlugin(const pe::Image& image) {
 int wmain(int count, wchar_t** arguments) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   Cuda cuda;
+  // Both should find an RTX 40 card. Only Windows can miss one, on some laptops.
+  const gpu::Found windows = gpu::FromWindows(), driver = gpu::FromDriver();
+  std::printf("  Windows lists %ls\n  the driver lists %ls\n", windows.name.c_str(), driver.name.c_str());
+  Expect(driver.rtx40 && (windows.rtx40 || windows.name.empty()), "finds the RTX 40 card");
   for (int i = 1; i < count; ++i) {
     const auto path = std::filesystem::absolute(arguments[i]);
     std::printf("\n%ls\n", path.c_str());

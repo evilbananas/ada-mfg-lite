@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(ada-mfg-lite LANGUAGES C CXX)
+project(ada-mfg-lite VERSION 0.1.0 LANGUAGES C CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,7 +16,10 @@ file(GLOB MINHOOK_SOURCES ${DEPENDENCIES_DIR}/minhook/src/*.c ${DEPENDENCIES_DIR
 add_library(minhook STATIC ${MINHOOK_SOURCES})
 target_include_directories(minhook SYSTEM PUBLIC ${DEPENDENCIES_DIR}/minhook/include)
 
-add_library(addon SHARED src/addon.cpp)
+add_library(addon SHARED src/addon.cpp src/version.rc)
+target_compile_definitions(addon PRIVATE
+  VERSION_TEXT="${PROJECT_VERSION}"
+  VERSION_COMMAS=${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0)
 set_target_properties(addon PROPERTIES PREFIX "" OUTPUT_NAME ada-mfg-lite SUFFIX .addon64)
 target_compile_options(addon PRIVATE /W4 /utf-8 /external:W0)
 target_include_directories(addon SYSTEM PRIVATE ${DEPENDENCIES_DIR}/reshade ${DEPENDENCIES_DIR}/Streamline/include)

@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cwctype>
 #include <memory>
 #include <string>
 #include <vector>
@@ -21,6 +20,7 @@
 #include <sl.h>
 #include <sl_dlss_g.h>
 
+#include "gpu.hpp"
 #include "hud.hpp"
 #include "pacing.hpp"
 #include "panel.hpp"
@@ -40,7 +40,7 @@ constexpr unsigned kGamesChoice = 0, kDynamic = 1;  // the settings that aren't 
 struct Settings {
   std::atomic<unsigned> multiplier{kGamesChoice};  // or kDynamic, or 2 to kMaxMultiplier
   std::atomic<pacing::Mode> pacing_mode{pacing::Mode::kAuto};
-  std::atomic<int> timing_method{0};  // timing::Method
+  std::atomic<int> timing_method{0};  // timing::Method. Only in ReShade.ini, for testing
   std::atomic<hud::Mode> hud_mode{hud::Mode::kAuto};
 } g_settings;
 
@@ -96,8 +96,7 @@ SRWLOCK g_screens_lock = SRWLOCK_INIT;
 hud::Screens g_screens;
 std::string g_gpu_name;
 std::wstring g_exe;  // file name only
-pacing::Mode g_started_pacing = pacing::Mode::kAuto;  // the settings this run started with
-int g_started_timing = 0;
+pacing::Mode g_started_pacing = pacing::Mode::kAuto;  // the setting this run started with
 
 std::string Narrow(const std::wstring& text) {
   const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
@@ -527,24 +526,6 @@ void InspectLoadedDlls() {
   }
 }
 
-// PCI device ids of the RTX 40 family (AD102 to AD107) are 0x2600 to 0x28FF.
-void CheckGpu() {
-  bool nvidia = false, rtx40 = false;
-  DISPLAY_DEVICEW device = {sizeof(device)};
-  for (DWORD i = 0; EnumDisplayDevicesW(nullptr, i, &device, 0); ++i, device.cb = sizeof(device)) {
-    const std::wstring id = device.DeviceID;
-    const size_t at = id.find(L"VEN_10DE&DEV_");
-    if (at == std::wstring::npos) continue;
-    const unsigned long number = std::wcstoul(id.substr(at + 13, 4).c_str(), nullptr, 16);
-    const bool match = number >= 0x2600 && number <= 0x28FF;
-    if (g_gpu_name.empty() || match) g_gpu_name = Narrow(device.DeviceString);
-    nvidia = true;
-    rtx40 = rtx40 || match;
-  }
-  // Some laptops don't list the NVIDIA GPU here, so finding none proves nothing.
-  g_supported_gpu = rtx40 || !nvidia;
-}
-
 // ---------------------------------------------------------------- panel
 
 using panel::Status;
@@ -585,12 +566,6 @@ Status PacingStatus(const LoadedPlugin* plugin) {
   if (!plugin->pacing_problem.empty()) return {"Not applied: " + plugin->pacing_problem, Tone::kProblem};
   if (!plugin->software_pacing) return {"Off"};
   return {mode == pacing::Mode::kAuto ? "On, this game needs it" : "On"};
-}
-
-Status TimingStatus(const LoadedProvider* provider) {
-  if (g_settings.timing_method.load() != g_started_timing) return {"Restart the game to apply", Tone::kProblem};
-  if (provider == nullptr || provider->result.state != unlock::Provider::State::kPatched) return {};
-  return {provider->result.method == timing::Method::kEdit ? "Edited RTX 40 kernel" : "RTX 50 kernel"};
 }
 
 Status ProviderStatus(const LoadedProvider* provider) {
@@ -642,13 +617,11 @@ void DrawPanel(reshade::api::effect_runtime*) {
                           "Try On if the game stutters or freezes at 3x or higher but is smooth at 2x.\n"
                           "Automatic turns it on only for games known to need it. Needs a restart.",
                           static_cast<int>(g_settings.pacing_mode.load())},
-      .timing_fix = {"Timing fix", "Automatic\0Edited RTX 40 kernel\0RTX 50 kernel\0",
-                     "Try the other one if the frame rate is right but motion is uneven. Needs a restart.",
-                     g_settings.timing_method.load()},
       .hud_images = {"HUD images", "Automatic\0Use\0Ignore\0",
                      "Try Ignore if moving objects have outlines, and Use if the HUD smears.\n"
                      "Automatic ignores them when they have fewer bits than the final picture, which HDR mods can cause.",
                      static_cast<int>(g_settings.hud_mode.load()), HudStatus()},
+      .addon = {"Ada MFG Lite", VERSION_TEXT},
       .frame_generation = {"Frame Generation", "-"},
       .streamline = {"Streamline", "-"},
   };
@@ -662,7 +635,6 @@ void DrawPanel(reshade::api::effect_runtime*) {
   }
   const LoadedPlugin* plugin = PluginInUse();
   view.software_pacing.status = PacingStatus(plugin);
-  view.timing_fix.status = TimingStatus(provider);
   view.frame_generation.status = ProviderStatus(provider);
   view.streamline.status = PluginStatus(plugin);
   if (provider != nullptr) view.frame_generation.value = provider->version.Text();
@@ -684,10 +656,6 @@ void DrawPanel(reshade::api::effect_runtime*) {
   if (view.software_pacing.changed) {
     g_settings.pacing_mode = static_cast<pacing::Mode>(view.software_pacing.value);
     reshade::set_config_value(nullptr, kSection, "SoftwarePacing", view.software_pacing.value);
-  }
-  if (view.timing_fix.changed) {
-    g_settings.timing_method = view.timing_fix.value;
-    reshade::set_config_value(nullptr, kSection, "TimingFix", view.timing_fix.value);
   }
 }
 
@@ -752,12 +720,14 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE reshade_m
   }
   LoadSettings();
   g_started_pacing = g_settings.pacing_mode.load();
-  g_started_timing = g_settings.timing_method.load();
   std::array<wchar_t, 1024> exe{};
   GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size()));
   g_exe = exe.data();
   g_exe.erase(0, g_exe.find_last_of(L'\\') + 1);
-  CheckGpu();
+  const gpu::Found card = gpu::Find();
+  g_supported_gpu = card.rtx40;
+  g_gpu_name = card.name.empty() ? "no NVIDIA card" : Narrow(card.name);
+  Info("Version " VERSION_TEXT " on " + g_gpu_name + ".");
   if (!g_supported_gpu.load()) {
     Warn("This only works on GeForce RTX 40 cards. Found: " + g_gpu_name + ". Nothing will be changed.");
     return true;

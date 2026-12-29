@@ -3,8 +3,15 @@
 A [ReShade](https://reshade.me) addon that lets GeForce RTX 40 cards use 3x to 6x DLSS Frame Generation in games that
 already have DLSS Frame Generation. NVIDIA limits them to 2x. Ada is NVIDIA's name for the RTX 40 generation.
 
-This is a prototype. So far 4x works in Grand Theft Auto V Enhanced, Clair Obscur: Expedition 33 and DOOM: The Dark
-Ages, all tested only briefly and with RenoDX's HDR addons.
+This is a prototype, tested only briefly. So far 4x works in these games, all with RenoDX's HDR addons except Cyberpunk
+2077:
+
+- Black Myth: Wukong
+- Clair Obscur: Expedition 33
+- Cyberpunk 2077
+- DOOM: The Dark Ages
+- Grand Theft Auto V Enhanced
+- RoboCop: Rogue City - Unfinished Business
 
 Don't use it in online games or with anti-cheat running. It changes NVIDIA's code in the game's memory, and people have
 reported bans with similar mods.
@@ -45,10 +52,6 @@ been tested only in Cyberpunk 2077. It needs DirectX 12, V-Sync off, and a Strea
 Streamline files to 2.14.16 first, because software pacing spaces frames less evenly. Replace all of its `sl.*.dll`
 files with ones from the same version, and keep a backup. If that doesn't help, try On. Automatic turns it on only for
 games known to need it, which so far is DOOM: The Dark Ages with Streamline older than 2.14.16. It needs a restart.
-
-**Timing fix** picks which corrected kernel to use. "Edited RTX 40 kernel" changes NVIDIA's RTX 40 version, and "RTX 50
-kernel" builds NVIDIA's RTX 50 version for RTX 40. Automatic uses the first one, and switches to the second if NVIDIA
-changes the RTX 40 version. It needs a restart.
 
 **HUD images** is for games with RenoDX or another HDR mod. Some games send frame generation separate HUD images,
 including a copy of the picture without the HUD. An HDR mod can leave that copy in a different format from the final

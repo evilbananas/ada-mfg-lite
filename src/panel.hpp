@@ -32,8 +32,8 @@ struct Fact {
 };
 
 struct View {
-  Choice multiplier, software_pacing, timing_fix, hud_images;
-  Fact frame_generation, streamline;
+  Choice multiplier, software_pacing, hud_images;
+  Fact addon, frame_generation, streamline;
 };
 
 namespace detail {
@@ -104,7 +104,6 @@ inline void Draw(View& view) {
   ImGui::Spacing();
   if (detail::Begin("Fixes")) {
     detail::Row(view.software_pacing);
-    detail::Row(view.timing_fix);
     ImGui::EndTable();
   }
   ImGui::Spacing();
@@ -114,6 +113,7 @@ inline void Draw(View& view) {
   }
   ImGui::Spacing();
   if (detail::Begin("Info")) {
+    detail::Row(view.addon);
     detail::Row(view.frame_generation);
     detail::Row(view.streamline);
     ImGui::EndTable();
