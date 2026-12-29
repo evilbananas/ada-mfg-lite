@@ -37,16 +37,18 @@ and says so. Files on disk are never changed.
 
 **Multiplier** overrides what the game asks for. Leave it on "Game's choice" if the game has its own 3x and 4x options.
 
-**HUD images**, under Fixes, decides whether frame generation uses the separate HUD images some games send, including
-a copy of the picture without the HUD. An HDR mod can leave that copy in a different format from the final picture,
-and then moving objects get white outlines. Automatic ignores the images when the formats differ. Try Ignore if you
-still see outlines, and Use if the HUD smears. It takes effect right away.
-
-**Software pacing** is for games where the picture freezes at 3x or higher. It needs a restart.
+**Software pacing** fixes games that stutter or freeze at 3x or higher but are smooth at 2x. Automatic turns it on only
+for games known to need it, which so far is DOOM: The Dark Ages with Streamline older than 2.14.16. Try On if another
+game does this, but don't use it otherwise, because it spaces frames less evenly. It needs a restart.
 
 **Timing fix** picks which corrected kernel to use. "Edited RTX 40 kernel" changes NVIDIA's RTX 40 version, and "RTX 50
 kernel" builds NVIDIA's RTX 50 version for RTX 40. Automatic uses the first one, and switches to the second if NVIDIA
 changes the RTX 40 version. It needs a restart.
+
+**HUD images** is for games with RenoDX or another HDR mod. Some games send frame generation separate HUD images,
+including a copy of the picture without the HUD. An HDR mod can leave that copy in a different format from the final
+picture, and then moving objects get white outlines. Automatic ignores the images when the formats differ. Try Ignore
+if you still see outlines, and Use if the HUD smears. It takes effect right away.
 
 The addon writes what it found and changed to `ReShade.log`.
 

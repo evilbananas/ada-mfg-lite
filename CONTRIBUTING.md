@@ -57,7 +57,7 @@ None of these start a game, so they can't tell you whether the picture looks rig
 | Problem | Try |
 |---|---|
 | Outlines around objects | **HUD images** set to Ignore |
-| Picture freezes at 3x or higher | **Software pacing**, then restart |
+| Stutters or freezes at 3x or higher, but smooth at 2x | **Software pacing** set to On, then restart. If that fixes it, add the game to `src/pacing.hpp` |
 | Fps is right but motion is uneven | The other **Timing fix**, then restart |
 | Fps stops at half the refresh rate | Turning off V-Sync for the game in the NVIDIA driver |
 | No 3x or 4x in the game's menu | **Multiplier** |
@@ -70,9 +70,11 @@ All on an RTX 4080 SUPER with driver 617.14 and RenoDX's HDR addon, in short ses
 |---|---|---|
 | Grand Theft Auto V Enhanced | DirectX 12 | 4x works, with Streamline 2.14.16 and with the 2.9.1 it ships. Automatic ignores its HUD images, which removes white outlines |
 | Clair Obscur: Expedition 33 | DirectX 12 | 4x works. The first session stuttered at the start, a second one didn't |
-| DOOM: The Dark Ages | Vulkan | 3x and 4x work, and so does 2x in the game with **Multiplier** set to 4x |
+| DOOM: The Dark Ages | Vulkan | 3x and 4x work, and so does 2x in the game with **Multiplier** set to 4x. With the Streamline 2.11.1 it ships, 4x stutters without **Software pacing**, so Automatic turns it on. 2.14.16 doesn't need it. The crosshair dot jumps around whenever frame generation is on, at 2x too, and no setting fixes it |
+| Black Myth: Wukong | DirectX 12 | 4x works with the Streamline 2.7.4 it ships, after some stutter while loading |
+| RoboCop: Rogue City - Unfinished Business | DirectX 12 | 4x works. The game loads NVIDIA's Streamline 2.14.16 as well as the 2.7.30 it ships |
 
-Not tested in a game yet: 5x and 6x, **Software pacing** and the RTX 50 timing fix.
+Not tested in a game yet: 5x and 6x, and the RTX 50 timing fix.
 
 ## Before a release
 

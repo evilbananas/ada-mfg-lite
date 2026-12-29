@@ -15,9 +15,12 @@ struct Version {
   uint16_t major = 0, minor = 0, build = 0, revision = 0;
 
   bool Known() const { return major != 0; }
-  bool Before(uint16_t other_major, uint16_t other_minor) const {
-    return major != other_major ? major < other_major : minor < other_minor;
+  bool Before(uint16_t other_major, uint16_t other_minor, uint16_t other_build = 0) const {
+    if (major != other_major) return major < other_major;
+    if (minor != other_minor) return minor < other_minor;
+    return build < other_build;
   }
+  bool Before(const Version& other) const { return Before(other.major, other.minor, other.build); }
   std::string Text() const {
     if (!Known()) return "unknown version";
     return std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(build);

@@ -22,6 +22,8 @@
 #include <sl_dlss_g.h>
 
 #include "hud.hpp"
+#include "pacing.hpp"
+#include "panel.hpp"
 #include "unlock.hpp"
 
 extern "C" __declspec(dllexport) const char* NAME = "Ada MFG Lite";
@@ -36,7 +38,7 @@ constexpr unsigned kMaxMultiplier = 6;
 
 struct Settings {
   std::atomic<unsigned> multiplier{0};  // 0 leaves the game's choice alone
-  std::atomic<bool> software_pacing{false};
+  std::atomic<pacing::Mode> pacing_mode{pacing::Mode::kAuto};
   std::atomic<int> timing_method{0};  // timing::Method
   std::atomic<hud::Mode> hud_mode{hud::Mode::kAuto};
 } g_settings;
@@ -57,7 +59,8 @@ struct LoadedPlugin {
   bool patched = false;
   unsigned max_generated = 0;  // per rendered frame, 0 if unknown
   PatchSet limit, pacing;
-  std::string pacing_result;
+  bool software_pacing = false;
+  std::string pacing_problem;  // why it's wanted but isn't on
 };
 
 // Guards the two lists. Windows calls OnDllEvent while holding its loader lock, so
@@ -68,6 +71,7 @@ std::vector<std::unique_ptr<LoadedPlugin>> g_plugins;
 
 std::atomic<bool> g_unlocked{false};             // at least one provider is patched
 std::atomic<unsigned> g_plugin_max{0};           // max_generated of the plugin in use
+std::atomic<const uint8_t*> g_plugin_in_use{nullptr};  // its base, once the game has asked for its functions
 std::atomic<bool> g_supported_gpu{true};
 std::atomic<bool> g_hooked{false};
 std::atomic<bool> g_wrapped{false};              // the game has asked for slDLSSGSetOptions
@@ -85,6 +89,9 @@ std::atomic<hud::Bits> g_screen_bits{hud::Bits::kUnknown};
 SRWLOCK g_screens_lock = SRWLOCK_INIT;
 hud::Screens g_screens;
 std::string g_gpu_name;
+std::wstring g_exe;  // file name only
+pacing::Mode g_started_pacing = pacing::Mode::kAuto;  // the settings this run started with
+int g_started_timing = 0;
 
 std::string Narrow(const std::wstring& text) {
   const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
@@ -150,18 +157,30 @@ sl::Result SetOptions(const sl::ViewportHandle& viewport, const sl::DLSSGOptions
 
 // A game can load two plugins, its own and one the driver downloaded. The one in
 // use is the one slDLSSGSetOptions belongs to. Call with g_lock held.
-void UpdatePluginMax() {
+void UpdatePluginInUse() {
   const auto function = reinterpret_cast<uint64_t>(g_real_set_options.load());
   unsigned lowest = 0;
   for (const auto& plugin : g_plugins) {
-    if (plugin->max_generated == 0) continue;
     if (const auto image = pe::Open(plugin->base); image && image->Contains(function)) {
+      g_plugin_in_use = plugin->base;
+      if (plugin->max_generated == 0) break;
       g_plugin_max = plugin->max_generated;
       return;
     }
-    if (lowest == 0 || plugin->max_generated < lowest) lowest = plugin->max_generated;
+    if (plugin->max_generated != 0 && (lowest == 0 || plugin->max_generated < lowest)) lowest = plugin->max_generated;
   }
   g_plugin_max = lowest;
+}
+
+// The plugin the game uses, or the newest one while that isn't known yet. Call with
+// g_lock held.
+const LoadedPlugin* PluginInUse() {
+  const LoadedPlugin* newest = nullptr;
+  for (const auto& plugin : g_plugins) {
+    if (plugin->base == g_plugin_in_use.load()) return plugin.get();
+    if (newest == nullptr || newest->version.Before(plugin->version)) newest = plugin.get();
+  }
+  return newest;
 }
 
 // Games don't import slDLSSGSetOptions. They ask Streamline for its address, which
@@ -171,11 +190,17 @@ sl::Result GetFeatureFunction(sl::Feature feature, const char* name, void*& func
   if (result != sl::Result::eOk || feature != sl::kFeatureDLSS_G || name == nullptr || function == nullptr) return result;
   if (std::strcmp(name, "slDLSSGSetOptions") != 0) return result;
   g_real_set_options = reinterpret_cast<SetOptionsFn>(function);
+  std::string version;
   AcquireSRWLockShared(&g_lock);
-  UpdatePluginMax();
+  UpdatePluginInUse();
+  if (const LoadedPlugin* plugin = PluginInUse(); plugin != nullptr && plugin->base == g_plugin_in_use.load()) {
+    version = " " + plugin->version.Text();
+  }
   ReleaseSRWLockShared(&g_lock);
   function = reinterpret_cast<void*>(&SetOptions);
-  if (!g_wrapped.exchange(true)) Info("The game is using Streamline frame generation. The multiplier can be overridden.");
+  if (!g_wrapped.exchange(true)) {
+    Info("The game is using Streamline frame generation" + version + ". The multiplier can be overridden.");
+  }
   return result;
 }
 
@@ -332,13 +357,16 @@ void PatchPlugins(std::vector<std::string>& messages) {
                                      ? " allows up to " + std::to_string(plugin->max_generated + 1) + "x."
                                      : ": its frame limit wasn't found, so it was left alone."));
     }
-    if (g_settings.software_pacing.load()) {
-      std::string why;
-      plugin->pacing_result = unlock::PatchPluginPacing(*image, plugin->pacing, why) ? "on" : "not applied: " + why;
-      messages.push_back("Software pacing " + plugin->pacing_result + ".");
+    const pacing::Mode mode = g_settings.pacing_mode.load();
+    if (pacing::Wanted(mode, g_exe, plugin->version)) {
+      plugin->software_pacing = unlock::PatchPluginPacing(*image, plugin->pacing, plugin->pacing_problem);
+      messages.push_back(!plugin->software_pacing ? "Software pacing not applied: " + plugin->pacing_problem + "."
+                         : mode == pacing::Mode::kAuto
+                             ? "Software pacing on, because this game stutters without it on this version."
+                             : "Software pacing on.");
     }
   }
-  UpdatePluginMax();
+  UpdatePluginInUse();
 }
 
 void Inspect(void* module, const std::wstring& path, bool early) {
@@ -392,6 +420,7 @@ void Forget(void* module) {
   }
   std::erase_if(g_providers, [&](auto& p) { return p->base == module; });
   std::erase_if(g_plugins, [&](auto& p) { return p->base == module; });
+  if (g_plugin_in_use.load() == module) g_plugin_in_use = nullptr;
   g_unlocked = std::any_of(g_providers.begin(), g_providers.end(),
                            [](auto& p) { return p->result.state == unlock::Provider::State::kPatched; });
   ReleaseSRWLockExclusive(&g_lock);
@@ -457,18 +486,78 @@ void CheckGpu() {
 
 // ---------------------------------------------------------------- panel
 
-void Combo(const char* label, std::atomic<unsigned>& value) {
-  const unsigned current = value.load();
-  const std::string preview = current < 2 ? "Game's choice" : std::to_string(current) + "x";
-  if (!ImGui::BeginCombo(label, preview.c_str())) return;
-  for (unsigned option = 1; option <= kMaxMultiplier; ++option) {
-    const std::string text = option < 2 ? "Game's choice" : std::to_string(option) + "x";
-    if (ImGui::Selectable(text.c_str(), option == (std::max)(current, 1u))) {
-      value = option < 2 ? 0 : option;
-      reshade::set_config_value(nullptr, kSection, "Multiplier", value.load());
-    }
+using panel::Status;
+using panel::Tone;
+
+std::string Multiple(unsigned generated) { return std::to_string(generated + 1) + "x"; }
+
+Status MultiplierStatus() {
+  const int mode = g_game_mode.load();
+  if (mode < 0) return {"Not started yet"};
+  if (mode == static_cast<int>(sl::DLSSGMode::eOff)) return {"Off in the game"};
+  if (const int error = g_last_result.load(); error != 0) {
+    return {"Streamline returned error " + std::to_string(error), Tone::kProblem};
   }
-  ImGui::EndCombo();
+  const unsigned asked = g_game_generated.load(), sent = g_sent_generated.load();
+  if (const unsigned refused = g_refused.load(); refused != 0) {
+    return {"On at " + Multiple(sent) + ", Streamline refused " + Multiple(refused), Tone::kProblem};
+  }
+  return {"On at " + Multiple(sent) + (sent == asked ? "" : ", the game asked for " + Multiple(asked)), Tone::kGood};
+}
+
+Status HudStatus() {
+  if (!g_sends_hud.load()) return {"None sent yet"};
+  const std::string text = hud::ShouldIgnore(g_settings.hud_mode.load(), g_hud_mismatch.load()) ? "Ignored" : "Used";
+  const hud::Bits image = g_hud_bits.load(), screen = g_screen_bits.load();
+  if (image == hud::Bits::kUnknown || screen == hud::Bits::kUnknown) return {text};
+  if (image == screen) return {text + ", both " + hud::Name(image)};
+  return {text + ", " + hud::Name(image) + " on " + hud::Name(screen)};
+}
+
+Status PacingStatus(const LoadedPlugin* plugin) {
+  const pacing::Mode mode = g_settings.pacing_mode.load();
+  if (mode != g_started_pacing) return {"Restart the game to apply", Tone::kProblem};
+  if (plugin == nullptr || !plugin->patched) return {};
+  if (!plugin->pacing_problem.empty()) return {"Not applied: " + plugin->pacing_problem, Tone::kProblem};
+  if (!plugin->software_pacing) return {"Off"};
+  return {mode == pacing::Mode::kAuto ? "On, this game needs it" : "On"};
+}
+
+Status TimingStatus(const LoadedProvider* provider) {
+  if (g_settings.timing_method.load() != g_started_timing) return {"Restart the game to apply", Tone::kProblem};
+  if (provider == nullptr || provider->result.state != unlock::Provider::State::kPatched) return {};
+  return {provider->result.method == timing::Method::kEdit ? "Edited RTX 40 kernel" : "RTX 50 kernel"};
+}
+
+Status ProviderStatus(const LoadedProvider* provider) {
+  using State = unlock::Provider::State;
+  if (provider == nullptr) return {"Not loaded yet"};
+  switch (provider->result.state) {
+    case State::kPatched:
+      if (provider->early) return {"Unlocked", Tone::kGood};
+      return {"Unlocked late, so the game may still stop at 2x", Tone::kProblem};
+    case State::kTooOld:
+      return {"Too old. Set the NVIDIA App's frame generation override to Latest.", Tone::kProblem};
+    case State::kAlreadyPatched:
+      return {"Another mod already unlocked it", Tone::kProblem};
+    default:
+      return {"Not unlocked: " + provider->result.detail, Tone::kProblem};
+  }
+}
+
+Status PluginStatus(const LoadedPlugin* plugin) {
+  if (plugin == nullptr) return {"Not loaded yet"};
+  if (!plugin->patched) return {};
+  if (plugin->max_generated == 0) return {"Its frame limit wasn't found", Tone::kProblem};
+  if (plugin->max_generated == 1) return {"Too old for more than 2x", Tone::kProblem};
+  return {"Up to " + Multiple(plugin->max_generated)};
+}
+
+template <typename List>
+std::string Paths(const List& dlls) {
+  std::string text;
+  for (const auto& dll : dlls) text += (text.empty() ? "" : "\n") + dll->version.Text() + "  " + Narrow(dll->path);
+  return text;
 }
 
 void DrawPanel(reshade::api::effect_runtime*) {
@@ -477,66 +566,62 @@ void DrawPanel(reshade::api::effect_runtime*) {
     return;
   }
 
-  Combo("Multiplier", g_settings.multiplier);
-  const int mode = g_game_mode.load();
-  if (mode < 0) {
-    ImGui::TextWrapped(g_wrapped.load() ? "The game hasn't turned frame generation on yet."
-                                        : "The game hasn't started Streamline frame generation yet.");
-  } else if (mode == static_cast<int>(sl::DLSSGMode::eOff)) {
-    ImGui::TextUnformatted("Frame generation is off in the game.");
-  } else {
-    ImGui::Text("The game asked for %ux. Streamline got %ux.", g_game_generated.load() + 1, g_sent_generated.load() + 1);
-    if (g_last_result.load() != 0) ImGui::Text("Streamline returned error %d.", g_last_result.load());
-  }
-  if (const unsigned refused = g_refused.load(); refused != 0) ImGui::Text("Streamline refused %ux.", refused + 1);
-  ImGui::TextDisabled("If a change does nothing, turn frame generation off and on in the game.");
+  const unsigned multiplier = g_settings.multiplier.load();
+  panel::View view{
+      .multiplier = {"Multiplier", "Game's choice\0" "2x\0" "3x\0" "4x\0" "5x\0" "6x\0",
+                     "Overrides what the game asks for.\n"
+                     "If a change does nothing, turn frame generation off and on in the game.",
+                     multiplier < 2 ? 0 : static_cast<int>(multiplier) - 1, MultiplierStatus()},
+      .software_pacing = {"Software pacing", "Automatic\0On\0Off\0",
+                          "Try On if the game stutters or freezes at 3x or higher but is smooth at 2x.\n"
+                          "Automatic turns it on only for games known to need it. Needs a restart.",
+                          static_cast<int>(g_settings.pacing_mode.load())},
+      .timing_fix = {"Timing fix", "Automatic\0Edited RTX 40 kernel\0RTX 50 kernel\0",
+                     "Try the other one if the frame rate is right but motion is uneven. Needs a restart.",
+                     g_settings.timing_method.load()},
+      .hud_images = {"HUD images", "Automatic\0Use\0Ignore\0",
+                     "Try Ignore if moving objects have outlines, and Use if the HUD smears.\n"
+                     "Automatic ignores them when an HDR mod has made them differ from the final picture.",
+                     static_cast<int>(g_settings.hud_mode.load()), HudStatus()},
+      .frame_generation = {"Frame Generation", "-"},
+      .streamline = {"Streamline", "-"},
+  };
 
-  ImGui::SeparatorText("Fixes");
-  int hud_mode = static_cast<int>(g_settings.hud_mode.load());
-  if (ImGui::Combo("HUD images", &hud_mode, "Automatic\0Use\0Ignore\0")) {
-    g_settings.hud_mode = static_cast<hud::Mode>(hud_mode);
-    reshade::set_config_value(nullptr, kSection, "HudImages", hud_mode);
-  }
-  if (ImGui::IsItemHovered()) {
-    ImGui::SetTooltip("Try Ignore if moving objects have outlines, and Use if the HUD smears.\n"
-                      "Automatic ignores them when an HDR mod has made them differ from the final picture.");
-  }
-  if (!g_sends_hud.load()) {
-    ImGui::TextDisabled("The game hasn't sent any HUD images.");
-  } else {
-    const bool ignored = hud::ShouldIgnore(g_settings.hud_mode.load(), g_hud_mismatch.load());
-    ImGui::TextDisabled("%s. The HUD-less image is %s and the final picture is %s.", ignored ? "Ignored" : "Used",
-                        hud::Name(g_hud_bits.load()), hud::Name(g_screen_bits.load()));
-  }
-
-  ImGui::SeparatorText("DLLs");
   AcquireSRWLockShared(&g_lock);
-  if (g_providers.empty()) ImGui::TextUnformatted("No DLSS Frame Generation DLL loaded yet.");
-  for (const auto& provider : g_providers) {
-    const bool good = provider->result.state == unlock::Provider::State::kPatched;
-    ImGui::TextWrapped("%s: DLSS Frame Generation %s, %s", good ? "Unlocked" : "Left alone", provider->version.Text().c_str(),
-                       provider->result.detail.c_str());
-    if (good && !provider->early) ImGui::TextWrapped("  Loaded before this addon, so the game may still show 2x as its limit.");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", Narrow(provider->path).c_str());
+  // Games can load several. The newest is normally the NVIDIA App's override, which
+  // is used instead of the others.
+  const LoadedProvider* provider = nullptr;
+  for (const auto& loaded : g_providers) {
+    if (provider == nullptr || provider->version.Before(loaded->version)) provider = loaded.get();
   }
-  for (const auto& plugin : g_plugins) {
-    ImGui::TextWrapped("Streamline plugin %s%s", plugin->version.Text().c_str(),
-                       plugin->max_generated == 0 ? "" : (", up to " + std::to_string(plugin->max_generated + 1) + "x").c_str());
-    if (!plugin->pacing_result.empty()) ImGui::TextWrapped("  Software pacing %s", plugin->pacing_result.c_str());
-  }
+  const LoadedPlugin* plugin = PluginInUse();
+  view.software_pacing.status = PacingStatus(plugin);
+  view.timing_fix.status = TimingStatus(provider);
+  view.frame_generation.status = ProviderStatus(provider);
+  view.streamline.status = PluginStatus(plugin);
+  if (provider != nullptr) view.frame_generation.value = provider->version.Text();
+  if (plugin != nullptr) view.streamline.value = plugin->version.Text();
+  view.frame_generation.tooltip = Paths(g_providers);
+  view.streamline.tooltip = Paths(g_plugins);
   ReleaseSRWLockShared(&g_lock);
 
-  ImGui::SeparatorText("After a restart");
-  bool pacing = g_settings.software_pacing.load();
-  if (ImGui::Checkbox("Software pacing", &pacing)) {
-    g_settings.software_pacing = pacing;
-    reshade::set_config_value(nullptr, kSection, "SoftwarePacing", pacing);
+  panel::Draw(view);
+
+  if (view.multiplier.changed) {
+    g_settings.multiplier = view.multiplier.value == 0 ? 0 : static_cast<unsigned>(view.multiplier.value) + 1;
+    reshade::set_config_value(nullptr, kSection, "Multiplier", g_settings.multiplier.load());
   }
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Try this only if the picture freezes at 3x or higher.");
-  int method = g_settings.timing_method.load();
-  if (ImGui::Combo("Timing fix", &method, "Automatic\0Edited RTX 40 kernel\0RTX 50 kernel\0")) {
-    g_settings.timing_method = method;
-    reshade::set_config_value(nullptr, kSection, "TimingFix", method);
+  if (view.hud_images.changed) {
+    g_settings.hud_mode = static_cast<hud::Mode>(view.hud_images.value);
+    reshade::set_config_value(nullptr, kSection, "HudImages", view.hud_images.value);
+  }
+  if (view.software_pacing.changed) {
+    g_settings.pacing_mode = static_cast<pacing::Mode>(view.software_pacing.value);
+    reshade::set_config_value(nullptr, kSection, "SoftwarePacing", view.software_pacing.value);
+  }
+  if (view.timing_fix.changed) {
+    g_settings.timing_method = view.timing_fix.value;
+    reshade::set_config_value(nullptr, kSection, "TimingFix", view.timing_fix.value);
   }
 }
 
@@ -563,8 +648,10 @@ void LoadSettings() {
   if (reshade::get_config_value(nullptr, kSection, "Multiplier", multiplier) && multiplier >= 2 && multiplier <= kMaxMultiplier) {
     g_settings.multiplier = multiplier;
   }
-  bool pacing = false;
-  if (reshade::get_config_value(nullptr, kSection, "SoftwarePacing", pacing)) g_settings.software_pacing = pacing;
+  int pacing_mode = 0;
+  if (reshade::get_config_value(nullptr, kSection, "SoftwarePacing", pacing_mode) && pacing_mode >= 0 && pacing_mode <= 2) {
+    g_settings.pacing_mode = static_cast<pacing::Mode>(pacing_mode);
+  }
   int hud_mode = 0;
   if (reshade::get_config_value(nullptr, kSection, "HudImages", hud_mode) && hud_mode >= 0 && hud_mode <= 2) {
     g_settings.hud_mode = static_cast<hud::Mode>(hud_mode);
@@ -598,6 +685,12 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE reshade_m
                        reinterpret_cast<LPCWSTR>(module), &pinned);
   }
   LoadSettings();
+  g_started_pacing = g_settings.pacing_mode.load();
+  g_started_timing = g_settings.timing_method.load();
+  std::array<wchar_t, 1024> exe{};
+  GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size()));
+  g_exe = exe.data();
+  g_exe.erase(0, g_exe.find_last_of(L'\\') + 1);
   CheckGpu();
   if (!g_supported_gpu.load()) {
     Warn("This only works on GeForce RTX 40 cards. Found: " + g_gpu_name + ". Nothing will be changed.");
