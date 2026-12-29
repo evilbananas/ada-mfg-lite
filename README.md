@@ -1,60 +1,66 @@
 # Ada MFG Lite
 
-A [ReShade](https://reshade.me) addon that lets GeForce RTX 40 cards use 3x to 6x DLSS Frame Generation in games that
-already have DLSS Frame Generation. NVIDIA limits them to 2x. Ada is NVIDIA's name for the RTX 40 generation.
+A [ReShade](https://reshade.me) addon that lets GeForce RTX 40 cards use 3x to 6x frame multipliers in games that
+already have DLSS Frame Generation.
 
-This is a prototype, tested only briefly. So far 4x works in these games, all with RenoDX's HDR addons except Cyberpunk
-2077:
+The games it has been tried in, and what each one needs, are under [Compatibility](#compatibility).
 
-- Black Myth: Wukong
-- Clair Obscur: Expedition 33
-- Cyberpunk 2077
-- DOOM: The Dark Ages
-- Grand Theft Auto V Enhanced
-- RoboCop: Rogue City - Unfinished Business
-
-Don't use it in online games or with anti-cheat running. It changes NVIDIA's code in the game's memory, and people have
-reported bans with similar mods.
+> [!WARNING]
+> Don't use in online games or with anti-cheat running. It changes NVIDIA's code in the game's memory, and people have
+> reported bans with similar mods.
 
 ## What it does
 
-- Unlocks 3x and higher in NVIDIA's frame generation DLL.
-- Fixes the timing of the extra frames. Without this, 4x shows the same halfway frame three times, so the FPS counter
-  goes up but motion doesn't get smoother.
-- Can set the multiplier itself, for games that only have an on/off switch.
-
-The unlock and the timing fix are applied together or not at all. If a DLL looks unfamiliar, the addon leaves it alone
-and says so. Files on disk are never changed.
+- Unlocks 3x and higher in NVIDIA's frame generation DLL, with the extra frames timed correctly.
+- Selectable frame multiplier.
+- Fix for some HDR mods running with frame generation.
 
 ## Requirements
 
-- A GeForce RTX 40 card. On other cards the addon changes nothing. RTX 30 cards need far more work, which
-  [MFGAmpereUnlock-RenoDx](https://github.com/nefh/MFGAmpereUnlock-RenoDx) does.
+- A GeForce RTX 40 series card
 - ReShade with full add-on support
 - DLSS Frame Generation 310.7 or newer. If the game ships an older one, set **DLSS Override - Frame Generation** to
   **Latest** in the NVIDIA App.
 
 ## Install
 
-1. Remove other frame generation unlocks from the game, such as MFG Unlock or MFG Unlocker.
-2. Copy `ada-mfg-lite.addon64` to the folder ReShade loads addons from, usually the one with the game's exe.
-3. Turn on frame generation in the game, then open ReShade and go to the **MFG Lite** tab.
+1. Copy `ada-mfg-lite.addon64` to your ReShade addon folder, which is next to the game's exe by default.
+2. Start the game and pick a higher multiplier in its settings. You can also override it with **Multiplier** in ReShade's
+   **MFG Lite** tab.
+
+> [!NOTE]
+> Make sure any existing MFG unlock mods are uninstalled.
+
+## Compatibility
+
+The below table shows what has been tested and will be updated over time with any new results.
+
+| Game | Working | Multipliers tested | NVIDIA App override | Notes |
+|---|---|---|---|---|
+| Black Myth: Wukong | Yes | 4x | Needed | |
+| Clair Obscur: Expedition 33 | Yes | 4x | Needed | |
+| Cyberpunk 2077 | Yes | 4x, 6x, Dynamic | Needed | |
+| DOOM: The Dark Ages | Yes | 3x, 4x | Not needed | Update Streamline to 2.14.16, because it stutters above 2x with the 2.11.1 it ships. The crosshair dot jumps around with frame generation on, even at 2x. Dynamic doesn't work, because the game uses Vulkan |
+| Grand Theft Auto V Enhanced | Yes | 4x | Needed | |
+| RoboCop: Rogue City - Unfinished Business | Yes | 4x | Needed | |
+
+> [!NOTE]
+> The NVIDIA App override is **DLSS Override - Frame Generation** set to **Latest**. Games marked "Needed" ship a version
+> older than 310.7.
+
+> [!NOTE]
+> To update Streamline, replace all of the game's `sl.*.dll` files with ones from
+> [NVIDIA's release](https://github.com/NVIDIA-RTX/Streamline/releases), all from the same version, and keep a backup. A
+> game update can put the old ones back.
 
 ## Settings
 
-**Multiplier** overrides what the game asks for. Leave it on "Game's choice" if the game has its own 3x and 4x options.
+**Multiplier** overrides what the game asks for.
 
-Its **Dynamic** option changes the multiplier while you play, to match your screen's refresh rate. So far it has
-been tested only in Cyberpunk 2077. It needs DirectX 12 and a Streamline version that has it: 2.14.0 and 2.14.16 do,
-2.9.1 and older don't. If it can't be used, the addon keeps the game's own multiplier and the tab says why.
+Its **Dynamic** option changes the multiplier while you play, to match your screen's refresh rate. It needs
+DirectX 12 and Streamline 2.11.1 or newer.
 
-NVIDIA doesn't support Dynamic together with V-Sync, but it was smooth in Cyberpunk 2077 with V-Sync forced on in the
-driver. Fps then stayed just below the refresh rate, which G-SYNC needs. With V-Sync off it often went above it.
-
-**Software pacing** fixes games that stutter or freeze at 3x or higher but are smooth at 2x. Try updating the game's
-Streamline files to 2.14.16 first, because software pacing spaces frames less evenly. Replace all of its `sl.*.dll`
-files with ones from the same version, and keep a backup. If that doesn't help, try On. Automatic turns it on only for
-games known to need it, which so far is DOOM: The Dark Ages with Streamline older than 2.14.16. It needs a restart.
+**Software pacing** is off by default. Try it if the game stutters or freezes at 3x or higher. Streamline's normal pacing is preferred over this. It needs a restart when changed.
 
 **HUD images** is for games with RenoDX or another HDR mod. Some games send frame generation separate HUD images,
 including a copy of the picture without the HUD. An HDR mod can leave that copy in a different format from the final

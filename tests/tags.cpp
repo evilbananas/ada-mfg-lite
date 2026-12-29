@@ -1,7 +1,7 @@
 // Stands in for both ReShade and Streamline, and checks what the addon does to the
 // images a game sends: tags.exe <ada-mfg-lite.addon64>
 // Run it with HudImages set to 0, 1 and 2 in the environment. It also checks how the
-// automatic settings for HUD images and software pacing decide.
+// automatic HUD images setting decides.
 #include <windows.h>
 
 #include <cstdio>
@@ -12,7 +12,6 @@
 #include <sl.h>
 
 #include "../src/hud.hpp"
-#include "../src/pacing.hpp"
 #include "fake_reshade.hpp"
 
 namespace {
@@ -114,19 +113,6 @@ int wmain(int count, wchar_t** arguments) {
          hud::ShouldIgnore(hud::Mode::kAuto, true) && !hud::ShouldIgnore(hud::Mode::kAuto, false));
   expect("Use and Ignore don't",
          !hud::ShouldIgnore(hud::Mode::kUse, true) && hud::ShouldIgnore(hud::Mode::kIgnore, false));
-
-  using pacing::Mode;
-  const wchar_t* doom = L"DOOMTheDarkAges.exe";
-  expect("DOOM with 2.11.1, software pacing", pacing::Wanted(Mode::kAuto, doom, {2, 11, 1}));
-  expect("DOOM with 2.14.1, software pacing", pacing::Wanted(Mode::kAuto, doom, {2, 14, 1}));
-  expect("DOOM with 2.14.16, left alone", !pacing::Wanted(Mode::kAuto, doom, {2, 14, 16}));
-  expect("DOOM with 2.15.0, left alone", !pacing::Wanted(Mode::kAuto, doom, {2, 15, 0}));
-  expect("DOOM with an unknown version, left alone", !pacing::Wanted(Mode::kAuto, doom, {}));
-  expect("DOOM's launcher and other games, left alone",
-         !pacing::Wanted(Mode::kAuto, L"idTechLauncher.exe", {2, 11, 1}) &&
-             !pacing::Wanted(Mode::kAuto, L"GTA5_Enhanced.exe", {2, 9, 1}));
-  expect("On and Off ignore the game",
-         pacing::Wanted(Mode::kOn, L"GTA5_Enhanced.exe", {2, 9, 1}) && !pacing::Wanted(Mode::kOff, doom, {2, 11, 1}));
   std::printf("%d failures\n", failures);
   return failures == 0 ? 0 : 1;
 }

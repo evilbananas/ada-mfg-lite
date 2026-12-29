@@ -22,7 +22,6 @@
 
 #include "gpu.hpp"
 #include "hud.hpp"
-#include "pacing.hpp"
 #include "panel.hpp"
 #include "unlock.hpp"
 
@@ -39,7 +38,7 @@ constexpr unsigned kGamesChoice = 0, kDynamic = 1;  // the settings that aren't 
 
 struct Settings {
   std::atomic<unsigned> multiplier{kGamesChoice};  // or kDynamic, or 2 to kMaxMultiplier
-  std::atomic<pacing::Mode> pacing_mode{pacing::Mode::kAuto};
+  std::atomic<bool> software_pacing{false};
   std::atomic<int> timing_method{0};  // timing::Method. Only in ReShade.ini, for testing
   std::atomic<hud::Mode> hud_mode{hud::Mode::kAuto};
 } g_settings;
@@ -95,8 +94,7 @@ std::atomic<hud::Bits> g_screen_bits{hud::Bits::kUnknown};
 SRWLOCK g_screens_lock = SRWLOCK_INIT;
 hud::Screens g_screens;
 std::string g_gpu_name;
-std::wstring g_exe;  // file name only
-pacing::Mode g_started_pacing = pacing::Mode::kAuto;  // the setting this run started with
+bool g_started_pacing = false;  // the software pacing setting this run started with
 
 std::string Narrow(const std::wstring& text) {
   const int size = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
@@ -416,13 +414,10 @@ void PatchPlugins(std::vector<std::string>& messages) {
                                      ? " allows up to " + std::to_string(plugin->max_generated + 1) + "x."
                                      : ": its frame limit wasn't found, so it was left alone."));
     }
-    const pacing::Mode mode = g_settings.pacing_mode.load();
-    if (pacing::Wanted(mode, g_exe, plugin->version)) {
+    if (g_started_pacing) {
       plugin->software_pacing = unlock::PatchPluginPacing(*image, plugin->pacing, plugin->pacing_problem);
-      messages.push_back(!plugin->software_pacing ? "Software pacing not applied: " + plugin->pacing_problem + "."
-                         : mode == pacing::Mode::kAuto
-                             ? "Software pacing on, because this game stutters without it on this version."
-                             : "Software pacing on.");
+      messages.push_back(plugin->software_pacing ? "Software pacing on."
+                                                 : "Software pacing not applied: " + plugin->pacing_problem + ".");
     }
   }
   UpdatePluginInUse();
@@ -560,12 +555,10 @@ Status HudStatus() {
 }
 
 Status PacingStatus(const LoadedPlugin* plugin) {
-  const pacing::Mode mode = g_settings.pacing_mode.load();
-  if (mode != g_started_pacing) return {"Restart the game to apply", Tone::kProblem};
+  if (g_settings.software_pacing.load() != g_started_pacing) return {"Restart the game to apply", Tone::kProblem};
   if (plugin == nullptr || !plugin->patched) return {};
   if (!plugin->pacing_problem.empty()) return {"Not applied: " + plugin->pacing_problem, Tone::kProblem};
-  if (!plugin->software_pacing) return {"Off"};
-  return {mode == pacing::Mode::kAuto ? "On, this game needs it" : "On"};
+  return {plugin->software_pacing ? "On" : "Off"};
 }
 
 Status ProviderStatus(const LoadedProvider* provider) {
@@ -613,10 +606,10 @@ void DrawPanel(reshade::api::effect_runtime*) {
                      "Dynamic changes the multiplier to match the screen's refresh rate. It needs DirectX 12.\n"
                      "If a change does nothing, turn frame generation off and on in the game.",
                      static_cast<int>(multiplier), MultiplierStatus()},
-      .software_pacing = {"Software pacing", "Automatic\0On\0Off\0",
-                          "Try On if the game stutters or freezes at 3x or higher but is smooth at 2x.\n"
-                          "Automatic turns it on only for games known to need it. Needs a restart.",
-                          static_cast<int>(g_settings.pacing_mode.load())},
+      .software_pacing = {"Software pacing", "Off\0On\0",
+                          "Try this if the game stutters or freezes at 3x or higher but is smooth at 2x.\n"
+                          "Leave it off otherwise, because it spaces frames less evenly. Needs a restart.",
+                          g_settings.software_pacing.load() ? 1 : 0},
       .hud_images = {"HUD images", "Automatic\0Use\0Ignore\0",
                      "Try Ignore if moving objects have outlines, and Use if the HUD smears.\n"
                      "Automatic ignores them when they have fewer bits than the final picture, which HDR mods can cause.",
@@ -654,7 +647,7 @@ void DrawPanel(reshade::api::effect_runtime*) {
     reshade::set_config_value(nullptr, kSection, "HudImages", view.hud_images.value);
   }
   if (view.software_pacing.changed) {
-    g_settings.pacing_mode = static_cast<pacing::Mode>(view.software_pacing.value);
+    g_settings.software_pacing = view.software_pacing.value == 1;
     reshade::set_config_value(nullptr, kSection, "SoftwarePacing", view.software_pacing.value);
   }
 }
@@ -682,9 +675,10 @@ void LoadSettings() {
   if (reshade::get_config_value(nullptr, kSection, "Multiplier", multiplier) && multiplier <= kMaxMultiplier) {
     g_settings.multiplier = multiplier;
   }
-  int pacing_mode = 0;
-  if (reshade::get_config_value(nullptr, kSection, "SoftwarePacing", pacing_mode) && pacing_mode >= 0 && pacing_mode <= 2) {
-    g_settings.pacing_mode = static_cast<pacing::Mode>(pacing_mode);
+  // Older versions saved 0 for automatic and 2 for off, and both now mean off.
+  int software_pacing = 0;
+  if (reshade::get_config_value(nullptr, kSection, "SoftwarePacing", software_pacing)) {
+    g_settings.software_pacing = software_pacing == 1;
   }
   int hud_mode = 0;
   if (reshade::get_config_value(nullptr, kSection, "HudImages", hud_mode) && hud_mode >= 0 && hud_mode <= 2) {
@@ -719,11 +713,7 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE reshade_m
                        reinterpret_cast<LPCWSTR>(module), &pinned);
   }
   LoadSettings();
-  g_started_pacing = g_settings.pacing_mode.load();
-  std::array<wchar_t, 1024> exe{};
-  GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size()));
-  g_exe = exe.data();
-  g_exe.erase(0, g_exe.find_last_of(L'\\') + 1);
+  g_started_pacing = g_settings.software_pacing.load();
   const gpu::Found card = gpu::Find();
   g_supported_gpu = card.rtx40;
   g_gpu_name = card.name.empty() ? "no NVIDIA card" : Narrow(card.name);
