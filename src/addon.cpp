@@ -610,7 +610,7 @@ void DrawPanel(reshade::api::effect_runtime*) {
   panel::View view{
       .multiplier = {"Multiplier", "Game's choice\0" "Dynamic\0" "2x\0" "3x\0" "4x\0" "5x\0" "6x\0",
                      "Overrides what the game asks for.\n"
-                     "Dynamic changes the multiplier to match the screen's refresh rate. It needs DirectX 12 and V-Sync off.\n"
+                     "Dynamic changes the multiplier to match the screen's refresh rate. It needs DirectX 12.\n"
                      "If a change does nothing, turn frame generation off and on in the game.",
                      static_cast<int>(multiplier), MultiplierStatus()},
       .software_pacing = {"Software pacing", "Automatic\0On\0Off\0",
