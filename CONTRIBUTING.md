@@ -76,4 +76,5 @@ Not tested in a game yet: the **Multiplier** setting, 5x and 6x, **Software paci
 
 ## Before a release
 
-Add the license notices for MinHook, ReShade, Dear ImGui and Streamline, which are built into the addon.
+Ship `LICENSE` and `THIRD_PARTY_NOTICES.txt` with the addon. When a library is added, removed or updated, check that
+`THIRD_PARTY_NOTICES.txt` still matches it.

@@ -59,3 +59,7 @@ To build it or check it against a new NVIDIA DLL, see [CONTRIBUTING.md](CONTRIBU
 - [mavismmg](https://github.com/mavismmg/MFGAdaUnlock-RenoDx) added DLSS 310.9 support and found the frame limit fix for
   S.T.A.L.K.E.R. 2.
 - [Matias Lombo](https://github.com/matiasLombo/mfg-unlock) showed that NVIDIA's RTX 50 kernels can be built for RTX 40.
+
+## License
+
+[MIT](LICENSE). The licenses of the libraries it's built with are in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

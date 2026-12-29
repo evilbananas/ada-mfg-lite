@@ -7,7 +7,7 @@
 // parameters. The RTX 40 PTX multiplies by a constant 0.5, so at 4x all three
 // generated frames show the same halfway moment.
 //
-// dashdogy found this and worked out the fix (RTX40MFG-Unlock, MIT). This is
+// dashdogy found this and worked out the fix (MFG-Unlocker, MIT). This is
 // based on Dreamt's implementation of it (MFGAdaUnlock-RenoDx, MIT).
 #pragma once
 
