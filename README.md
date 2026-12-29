@@ -50,22 +50,7 @@ changes the RTX 40 version. It needs a restart.
 
 The addon writes what it found and changed to `ReShade.log`.
 
-## Build
-
-You need Visual Studio with C++, CMake, and a folder with the ReShade, Streamline and MinHook sources. A
-[RenoDX](https://github.com/clshortfuse/renodx) checkout next to this one has all three.
-
-```
-cmake -B build -A x64
-cmake --build build --config Release
-```
-
-If the sources are somewhere else, add `-DDEPENDENCIES_DIR=<folder>` to the first command.
-
-## Check a new NVIDIA DLL
-
-`build\Release\check.exe <dll>...` says whether the patches still fit a new `nvngx_dlssg.dll` or `sl.dlss_g.dll`, and
-has your driver compile the timing fix. It doesn't start a game, so it can't tell you whether the result looks right.
+To build it or check it against a new NVIDIA DLL, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits
 
