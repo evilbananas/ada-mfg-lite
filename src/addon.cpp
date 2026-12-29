@@ -72,6 +72,7 @@ std::vector<std::unique_ptr<LoadedPlugin>> g_plugins;
 std::atomic<bool> g_unlocked{false};             // at least one provider is patched
 std::atomic<unsigned> g_plugin_max{0};           // max_generated of the plugin in use
 std::atomic<const uint8_t*> g_plugin_in_use{nullptr};  // its base, once the game has asked for its functions
+std::atomic<bool> g_went_above_2x{false};         // Streamline accepted 3x or higher
 std::atomic<bool> g_supported_gpu{true};
 std::atomic<bool> g_hooked{false};
 std::atomic<bool> g_wrapped{false};              // the game has asked for slDLSSGSetOptions
@@ -142,6 +143,8 @@ sl::Result SetOptions(const sl::ViewportHandle& viewport, const sl::DLSSGOptions
   } else if (result == sl::Result::eOk) {
     g_refused = 0;
   }
+
+  if (result == sl::Result::eOk && sent > 1) g_went_above_2x = true;
 
   const int mode = static_cast<int>(options.mode);
   const bool changed = g_game_mode.exchange(mode) != mode;
@@ -534,7 +537,8 @@ Status ProviderStatus(const LoadedProvider* provider) {
   if (provider == nullptr) return {"Not loaded yet"};
   switch (provider->result.state) {
     case State::kPatched:
-      if (provider->early) return {"Unlocked", Tone::kGood};
+      // Some games load it before ReShade loads this addon. That can still be in time.
+      if (provider->early || g_went_above_2x.load()) return {"Unlocked", Tone::kGood};
       return {"Unlocked late, so the game may still stop at 2x", Tone::kProblem};
     case State::kTooOld:
       return {"Too old. Set the NVIDIA App's frame generation override to Latest.", Tone::kProblem};
@@ -581,7 +585,7 @@ void DrawPanel(reshade::api::effect_runtime*) {
                      g_settings.timing_method.load()},
       .hud_images = {"HUD images", "Automatic\0Use\0Ignore\0",
                      "Try Ignore if moving objects have outlines, and Use if the HUD smears.\n"
-                     "Automatic ignores them when an HDR mod has made them differ from the final picture.",
+                     "Automatic ignores them when they have fewer bits than the final picture, which HDR mods can cause.",
                      static_cast<int>(g_settings.hud_mode.load()), HudStatus()},
       .frame_generation = {"Frame Generation", "-"},
       .streamline = {"Streamline", "-"},

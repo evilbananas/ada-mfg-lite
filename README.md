@@ -48,8 +48,8 @@ changes the RTX 40 version. It needs a restart.
 
 **HUD images** is for games with RenoDX or another HDR mod. Some games send frame generation separate HUD images,
 including a copy of the picture without the HUD. An HDR mod can leave that copy in a different format from the final
-picture, and then moving objects get white outlines. Automatic ignores the images when the formats differ. Try Ignore
-if you still see outlines, and Use if the HUD smears. It takes effect right away.
+picture, and then moving objects get white outlines. Automatic ignores the images when that copy has fewer bits than
+the final picture. Try Ignore if you still see outlines, and Use if the HUD smears. It takes effect right away.
 
 The addon writes what it found and changed to `ReShade.log`.
 

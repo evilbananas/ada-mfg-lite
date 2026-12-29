@@ -3,7 +3,9 @@
 // NVIDIA requires the HUD-less image to have the same color space as the final
 // picture. An HDR mod can change the final picture without changing that image,
 // and then moving objects get outlines. Streamline's tags don't say which color
-// space an image uses, so this compares how many bits its format has instead.
+// space an image uses, so this looks for an image with fewer bits than the picture.
+// The other way round is normal: Cyberpunk 2077's own HDR sends a 16-bit float image
+// for a 10-bit picture.
 #pragma once
 
 #include <cstdint>
@@ -13,7 +15,7 @@ namespace hud {
 
 enum class Mode { kAuto, kUse, kIgnore };
 
-enum class Bits { kUnknown, k8, k10, k11Float, k16Float };
+enum class Bits { kUnknown, k8, k10, k11Float, k16Float };  // in order, fewest first
 
 inline const char* Name(Bits bits) {
   switch (bits) {
@@ -80,7 +82,7 @@ class Screens {
 
 // Only true when both are known, so anything unfamiliar is left as the game sent it.
 inline bool Mismatch(Bits image, Bits screen) {
-  return image != Bits::kUnknown && screen != Bits::kUnknown && image != screen;
+  return image != Bits::kUnknown && screen != Bits::kUnknown && image < screen;
 }
 
 inline bool ShouldIgnore(Mode mode, bool mismatch) { return mode == Mode::kIgnore || (mode == Mode::kAuto && mismatch); }

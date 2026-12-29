@@ -107,6 +107,9 @@ int wmain(int count, wchar_t** arguments) {
   expect("no screen left, left alone", !mismatch(gta));
   expect("unknown format, left alone", !hud::Mismatch(hud::FromDxgi(2), Bits::k10));
   expect("Vulkan 8-bit against 10-bit, mismatch", hud::Mismatch(hud::FromVulkan(44), hud::FromVulkan(64)));
+  expect("Cyberpunk 2077's own HDR, float image on 10-bit, left alone", !hud::Mismatch(hud::FromDxgi(10), hud::FromDxgi(24)));
+  expect("8-bit and 10-bit images on a float picture, mismatch",
+         hud::Mismatch(Bits::k8, Bits::k16Float) && hud::Mismatch(Bits::k10, Bits::k16Float));
   expect("Automatic follows the mismatch",
          hud::ShouldIgnore(hud::Mode::kAuto, true) && !hud::ShouldIgnore(hud::Mode::kAuto, false));
   expect("Use and Ignore don't",
