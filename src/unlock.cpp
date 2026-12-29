@@ -70,7 +70,9 @@ void PatchProvider(const pe::Image& image, timing::Method method, Provider& out)
       out.detail = "another mod already unlocked it";
     } else if (const auto version = image.FileVersion(); version.Known() && version.Before(310, 7)) {
       out.state = Provider::State::kTooOld;
-      out.detail = "older than 310.7, which can't go above 2x on RTX 40";
+      out.detail =
+          "older than 310.7, which isn't supported; if the game uses this one, set the NVIDIA App's frame generation "
+          "override to Latest";
     } else {
       out.detail = "its RTX 50 checks weren't found";
     }

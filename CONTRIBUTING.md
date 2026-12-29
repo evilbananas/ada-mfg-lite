@@ -68,11 +68,11 @@ All on an RTX 4080 SUPER with driver 617.14 and RenoDX's HDR addon, in short ses
 
 | Game | API | Result |
 |---|---|---|
-| Grand Theft Auto V Enhanced | DirectX 12 | 4x works. Automatic ignores its HUD images, which removes white outlines |
+| Grand Theft Auto V Enhanced | DirectX 12 | 4x works, with Streamline 2.14.16 and with the 2.9.1 it ships. Automatic ignores its HUD images, which removes white outlines |
 | Clair Obscur: Expedition 33 | DirectX 12 | 4x works. The first session stuttered at the start, a second one didn't |
-| DOOM: The Dark Ages | Vulkan | 3x and 4x work |
+| DOOM: The Dark Ages | Vulkan | 3x and 4x work, and so does 2x in the game with **Multiplier** set to 4x |
 
-Not tested in a game yet: the **Multiplier** setting, 5x and 6x, **Software pacing** and the RTX 50 timing fix.
+Not tested in a game yet: 5x and 6x, **Software pacing** and the RTX 50 timing fix.
 
 ## Before a release
 
