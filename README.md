@@ -37,9 +37,10 @@ and says so. Files on disk are never changed.
 
 **Multiplier** overrides what the game asks for. Leave it on "Game's choice" if the game has its own 3x and 4x options.
 
-**Software pacing** fixes games that stutter or freeze at 3x or higher but are smooth at 2x. Automatic turns it on only
-for games known to need it, which so far is DOOM: The Dark Ages with Streamline older than 2.14.16. Try On if another
-game does this, but don't use it otherwise, because it spaces frames less evenly. It needs a restart.
+**Software pacing** fixes games that stutter or freeze at 3x or higher but are smooth at 2x. Try updating the game's
+Streamline files to 2.14.16 first, because software pacing spaces frames less evenly. Replace all of its `sl.*.dll`
+files with ones from the same version, and keep a backup. If that doesn't help, try On. Automatic turns it on only for
+games known to need it, which so far is DOOM: The Dark Ages with Streamline older than 2.14.16. It needs a restart.
 
 **Timing fix** picks which corrected kernel to use. "Edited RTX 40 kernel" changes NVIDIA's RTX 40 version, and "RTX 50
 kernel" builds NVIDIA's RTX 50 version for RTX 40. Automatic uses the first one, and switches to the second if NVIDIA
