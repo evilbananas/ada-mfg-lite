@@ -37,6 +37,9 @@ bool IsPlugin(const pe::Image& image);
 // the most frames it can generate per rendered frame, or 0 if that's unknown.
 unsigned PatchPluginLimit(const pe::Image& image, PatchSet& patches);
 
+// Whether this version knows sl::DLSSGMode::eDynamic. Older ones treat it as an error.
+bool HasDynamicMode(const pe::Image& image);
+
 // Makes the plugin space frames out in software instead of asking the display
 // hardware to. Only for games that freeze at 3x or higher.
 bool PatchPluginPacing(const pe::Image& image, PatchSet& patches, std::string& why);

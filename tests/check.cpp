@@ -154,6 +154,7 @@ void CheckPlugin(const pe::Image& image) {
   std::printf("    frame limit: %s\n", maximum == 0 ? "not found" : (std::to_string(maximum + 1) + "x").c_str());
   Expect(Differences(before, Snapshot(image)) == (maximum == 0 ? 0u : 1u), "changes one byte for the limit, or none");
   limit.Revert();
+  std::printf("    Dynamic mode: %s\n", unlock::HasDynamicMode(image) ? "yes" : "no");
   std::string why;
   const bool paced = unlock::PatchPluginPacing(image, pacing, why);
   std::printf("    software pacing: %s\n", paced ? (std::to_string(pacing.Size()) + " places").c_str() : why.c_str());

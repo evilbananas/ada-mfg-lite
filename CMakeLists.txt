@@ -34,3 +34,8 @@ add_executable(tags tests/tags.cpp)
 target_compile_options(tags PRIVATE /W4 /utf-8 /external:W0)
 target_compile_definitions(tags PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_include_directories(tags SYSTEM PRIVATE ${DEPENDENCIES_DIR}/Streamline/include)
+
+add_executable(options tests/options.cpp)
+target_compile_options(options PRIVATE /W4 /utf-8 /external:W0)
+target_compile_definitions(options PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_include_directories(options SYSTEM PRIVATE ${DEPENDENCIES_DIR}/Streamline/include)

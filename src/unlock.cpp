@@ -124,6 +124,8 @@ unsigned PatchPluginLimit(const pe::Image& image, PatchSet& patches) {
   return patches.Commit() ? maximum : 0;
 }
 
+bool HasDynamicMode(const pe::Image& image) { return FindText(image, "checkDynamicMFGSupport") != nullptr; }
+
 // The method is Dreamt's. The plugin already has a software path for old DLLs: it
 // logs a message and sets a flag. Which flag, and whether 0 or 1 turns the hardware
 // path off, differs between versions, so read both from the code after the message

@@ -37,6 +37,10 @@ and says so. Files on disk are never changed.
 
 **Multiplier** overrides what the game asks for. Leave it on "Game's choice" if the game has its own 3x and 4x options.
 
+Its **Dynamic** option changes the multiplier while you play, to match your screen's refresh rate. So far it has
+been tested only in Cyberpunk 2077. It needs DirectX 12, V-Sync off, and a Streamline version that has it: 2.14.0 and
+2.14.16 do, 2.9.1 and older don't. If it can't be used, the addon keeps the game's own multiplier and the tab says why.
+
 **Software pacing** fixes games that stutter or freeze at 3x or higher but are smooth at 2x. Try updating the game's
 Streamline files to 2.14.16 first, because software pacing spaces frames less evenly. Replace all of its `sl.*.dll`
 files with ones from the same version, and keep a backup. If that doesn't help, try On. Automatic turns it on only for

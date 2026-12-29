@@ -35,9 +35,10 @@ namespace {
 constexpr const char* kSection = "ADA_MFG_LITE";
 constexpr const char* kTabTitle = "MFG Lite";
 constexpr unsigned kMaxMultiplier = 6;
+constexpr unsigned kGamesChoice = 0, kDynamic = 1;  // the settings that aren't a multiplier
 
 struct Settings {
-  std::atomic<unsigned> multiplier{0};  // 0 leaves the game's choice alone
+  std::atomic<unsigned> multiplier{kGamesChoice};  // or kDynamic, or 2 to kMaxMultiplier
   std::atomic<pacing::Mode> pacing_mode{pacing::Mode::kAuto};
   std::atomic<int> timing_method{0};  // timing::Method
   std::atomic<hud::Mode> hud_mode{hud::Mode::kAuto};
@@ -58,6 +59,7 @@ struct LoadedPlugin {
   pe::Version version;
   bool patched = false;
   unsigned max_generated = 0;  // per rendered frame, 0 if unknown
+  bool has_dynamic = false;
   PatchSet limit, pacing;
   bool software_pacing = false;
   std::string pacing_problem;  // why it's wanted but isn't on
@@ -71,16 +73,19 @@ std::vector<std::unique_ptr<LoadedPlugin>> g_plugins;
 
 std::atomic<bool> g_unlocked{false};             // at least one provider is patched
 std::atomic<unsigned> g_plugin_max{0};           // max_generated of the plugin in use
+std::atomic<bool> g_plugin_has_dynamic{false};   // has_dynamic of the plugin in use
 std::atomic<const uint8_t*> g_plugin_in_use{nullptr};  // its base, once the game has asked for its functions
-std::atomic<bool> g_went_above_2x{false};         // Streamline accepted 3x or higher
+std::atomic<bool> g_went_above_2x{false};         // Streamline accepted 3x or higher, or Dynamic
 std::atomic<bool> g_supported_gpu{true};
 std::atomic<bool> g_hooked{false};
 std::atomic<bool> g_wrapped{false};              // the game has asked for slDLSSGSetOptions
 std::atomic<int> g_game_mode{-1};                // last sl::DLSSGMode the game set
 std::atomic<unsigned> g_game_generated{0};       // what the game asked for
-std::atomic<unsigned> g_sent_generated{0};       // what Streamline was given
+std::atomic<int> g_sent_mode{-1};                // what Streamline was given
+std::atomic<unsigned> g_sent_generated{0};
 std::atomic<int> g_last_result{0};
 std::atomic<unsigned> g_refused{0};              // the last count Streamline turned down
+std::atomic<const char*> g_dynamic_problem{nullptr};  // why Dynamic is wanted but isn't on
 std::atomic<bool> g_d3d12{false};
 std::atomic<bool> g_vulkan{false};
 std::atomic<bool> g_sends_hud{false};            // the game tags a HUD-less or UI image
@@ -109,51 +114,98 @@ void Warn(const std::string& text) { Log(reshade::log::level::warning, text); }
 
 using SetOptionsFn = PFun_slDLSSGSetOptions*;
 std::atomic<SetOptionsFn> g_real_set_options{nullptr};
+std::atomic<PFun_slDLSSGGetState*> g_get_state{nullptr};
+std::atomic<bool> g_dynamic_supported{false};
 PFun_slGetFeatureFunction* g_real_get_feature_function = nullptr;
 
-unsigned WantedGenerated(const sl::DLSSGOptions& options) {
+struct Request {
+  sl::DLSSGMode mode;
+  unsigned generated;  // Streamline ignores this in Dynamic mode
+  bool operator==(const Request&) const = default;
+};
+
+std::string Multiple(unsigned generated) { return std::to_string(generated + 1) + "x"; }
+std::string Name(const Request& request) {
+  return request.mode == sl::DLSSGMode::eDynamic ? "Dynamic" : Multiple(request.generated);
+}
+
+// Returns why Dynamic can't be used, or null if it can. Streamline accepts the mode
+// either way and only checks it when a frame is shown. By then it's too late to fall
+// back, and frame generation turns off, so ask first.
+const char* DynamicProblem(const sl::ViewportHandle& viewport) {
+  if (!g_unlocked.load()) return "frame generation isn't unlocked";
+  if (!g_plugin_has_dynamic.load()) return "this Streamline version doesn't have it";
+  if (g_dynamic_supported.load()) return nullptr;
+  sl::DLSSGState state;
+  const auto get_state = g_get_state.load();
+  if (get_state != nullptr && get_state(viewport, state, nullptr) == sl::Result::eOk &&
+      state.bIsDynamicMFGSupported == sl::Boolean::eTrue) {
+    g_dynamic_supported = true;
+    return nullptr;
+  }
+  return g_vulkan.load() ? "it needs DirectX 12" : "Streamline says it isn't supported";
+}
+
+Request Override(const sl::ViewportHandle& viewport, const Request& asked) {
   const unsigned multiplier = g_settings.multiplier.load();
-  const bool fixed = options.mode == sl::DLSSGMode::eOn || options.mode == sl::DLSSGMode::eAuto;
-  if (multiplier < 2 || !fixed) return options.numFramesToGenerate;
-  unsigned wanted = multiplier - 1;
-  if (const unsigned max = g_plugin_max.load(); max != 0) wanted = (std::min)(wanted, max);
-  if (wanted > 1 && !g_unlocked.load()) return options.numFramesToGenerate;
+  const char* problem = nullptr;
+  Request wanted = asked;
+  if (asked.mode == sl::DLSSGMode::eOff || multiplier == kGamesChoice) {
+    // Nothing to change.
+  } else if (multiplier == kDynamic) {
+    if (asked.mode != sl::DLSSGMode::eDynamic) problem = DynamicProblem(viewport);
+    if (problem == nullptr) wanted.mode = sl::DLSSGMode::eDynamic;
+  } else {
+    if (asked.mode == sl::DLSSGMode::eDynamic) wanted.mode = sl::DLSSGMode::eOn;
+    wanted.generated = multiplier - 1;
+    if (const unsigned max = g_plugin_max.load(); max != 0) wanted.generated = (std::min)(wanted.generated, max);
+    if (wanted.generated > 1 && !g_unlocked.load()) wanted = asked;
+  }
+  if (g_dynamic_problem.exchange(problem) != problem && problem != nullptr) {
+    Warn(std::string("Dynamic can't be used: ") + problem + ". Using the game's own " + Name(asked) + ".");
+  }
   return wanted;
 }
 
 sl::Result SetOptions(const sl::ViewportHandle& viewport, const sl::DLSSGOptions& options) {
   const auto real = g_real_set_options.load();
-  const unsigned asked = options.numFramesToGenerate;
-  const unsigned wanted = WantedGenerated(options);
+  const Request asked{options.mode, options.numFramesToGenerate};
+  const Request wanted = Override(viewport, asked);
 
   // The struct belongs to the game and its size depends on the game's SDK version,
-  // so change the field in place and put it back instead of copying the struct.
-  auto& count = const_cast<sl::DLSSGOptions&>(options).numFramesToGenerate;
-  unsigned sent = wanted;
-  count = wanted;
+  // so change the fields in place and put them back instead of copying the struct.
+  // Streamline gives older structs a Dynamic target of 0, the screen's refresh rate.
+  auto& fields = const_cast<sl::DLSSGOptions&>(options);
+  Request sent = wanted;
+  fields.mode = wanted.mode;
+  fields.numFramesToGenerate = wanted.generated;
   sl::Result result = real(viewport, options);
-  count = asked;
+  fields.mode = asked.mode;
+  fields.numFramesToGenerate = asked.generated;
   if (result != sl::Result::eOk && wanted != asked) {
-    if (g_refused.exchange(wanted) != wanted) {
-      Warn("Streamline refused " + std::to_string(wanted + 1) + "x (result " + std::to_string(static_cast<int>(result)) +
-           "). Using the game's own " + std::to_string(asked + 1) + "x.");
+    if (g_refused.exchange(wanted.generated) != wanted.generated) {
+      Warn("Streamline refused " + Name(wanted) + " (result " + std::to_string(static_cast<int>(result)) +
+           "). Using the game's own " + Name(asked) + ".");
     }
+    if (wanted.mode == sl::DLSSGMode::eDynamic) g_dynamic_problem = "Streamline refused it";
     sent = asked;
     result = real(viewport, options);
   } else if (result == sl::Result::eOk) {
     g_refused = 0;
   }
 
-  if (result == sl::Result::eOk && sent > 1) g_went_above_2x = true;
+  const bool dynamic = sent.mode == sl::DLSSGMode::eDynamic;
+  if (result == sl::Result::eOk && (dynamic || sent.generated > 1)) g_went_above_2x = true;
 
-  const int mode = static_cast<int>(options.mode);
+  const int mode = static_cast<int>(asked.mode), sent_mode = static_cast<int>(sent.mode);
   const bool changed = g_game_mode.exchange(mode) != mode;
-  const bool asked_changed = g_game_generated.exchange(asked) != asked;
-  const bool sent_changed = g_sent_generated.exchange(sent) != sent;
+  const bool sent_mode_changed = g_sent_mode.exchange(sent_mode) != sent_mode;
+  const bool asked_changed = g_game_generated.exchange(asked.generated) != asked.generated;
+  const bool sent_changed = g_sent_generated.exchange(sent.generated) != sent.generated;
   const bool result_changed = g_last_result.exchange(static_cast<int>(result)) != static_cast<int>(result);
-  if (changed || asked_changed || sent_changed || result_changed) {
-    Info("Frame generation mode " + std::to_string(mode) + ": the game asked for " + std::to_string(asked + 1) +
-         "x, Streamline got " + std::to_string(sent + 1) + "x (result " + std::to_string(static_cast<int>(result)) + ").");
+  if (changed || sent_mode_changed || asked_changed || sent_changed || result_changed) {
+    Info("Frame generation mode " + std::to_string(mode) + ": the game asked for " + Name(asked) + ", Streamline got " +
+         Name(sent) + " (result " + std::to_string(static_cast<int>(result)) + ").");
   }
   return result;
 }
@@ -166,6 +218,7 @@ void UpdatePluginInUse() {
   for (const auto& plugin : g_plugins) {
     if (const auto image = pe::Open(plugin->base); image && image->Contains(function)) {
       g_plugin_in_use = plugin->base;
+      g_plugin_has_dynamic = plugin->has_dynamic;
       if (plugin->max_generated == 0) break;
       g_plugin_max = plugin->max_generated;
       return;
@@ -193,6 +246,10 @@ sl::Result GetFeatureFunction(sl::Feature feature, const char* name, void*& func
   if (result != sl::Result::eOk || feature != sl::kFeatureDLSS_G || name == nullptr || function == nullptr) return result;
   if (std::strcmp(name, "slDLSSGSetOptions") != 0) return result;
   g_real_set_options = reinterpret_cast<SetOptionsFn>(function);
+  void* get_state = nullptr;
+  if (g_real_get_feature_function(feature, "slDLSSGGetState", get_state) != sl::Result::eOk) get_state = nullptr;
+  g_get_state = reinterpret_cast<PFun_slDLSSGGetState*>(get_state);
+  g_dynamic_supported = false;
   std::string version;
   AcquireSRWLockShared(&g_lock);
   UpdatePluginInUse();
@@ -405,6 +462,7 @@ void Inspect(void* module, const std::wstring& path, bool early) {
       loaded->base = image->base;
       loaded->path = path;
       loaded->version = image->FileVersion();
+      loaded->has_dynamic = unlock::HasDynamicMode(*image);
       g_plugins.push_back(std::move(loaded));
       messages.push_back("Found the Streamline plugin: " + Narrow(path));
     }
@@ -492,8 +550,6 @@ void CheckGpu() {
 using panel::Status;
 using panel::Tone;
 
-std::string Multiple(unsigned generated) { return std::to_string(generated + 1) + "x"; }
-
 Status MultiplierStatus() {
   const int mode = g_game_mode.load();
   if (mode < 0) return {"Not started yet"};
@@ -501,11 +557,16 @@ Status MultiplierStatus() {
   if (const int error = g_last_result.load(); error != 0) {
     return {"Streamline returned error " + std::to_string(error), Tone::kProblem};
   }
-  const unsigned asked = g_game_generated.load(), sent = g_sent_generated.load();
-  if (const unsigned refused = g_refused.load(); refused != 0) {
-    return {"On at " + Multiple(sent) + ", Streamline refused " + Multiple(refused), Tone::kProblem};
+  const Request asked{static_cast<sl::DLSSGMode>(mode), g_game_generated.load()};
+  const Request sent{static_cast<sl::DLSSGMode>(g_sent_mode.load()), g_sent_generated.load()};
+  const std::string text = (sent.mode == sl::DLSSGMode::eDynamic ? "On, " : "On at ") + Name(sent);
+  if (const char* problem = g_dynamic_problem.load(); problem != nullptr) {
+    return {text + ". Dynamic can't be used: " + problem, Tone::kProblem};
   }
-  return {"On at " + Multiple(sent) + (sent == asked ? "" : ", the game asked for " + Multiple(asked)), Tone::kGood};
+  if (const unsigned refused = g_refused.load(); refused != 0) {
+    return {text + ", Streamline refused " + Multiple(refused), Tone::kProblem};
+  }
+  return {text + (Name(sent) == Name(asked) ? "" : ", the game asked for " + Name(asked)), Tone::kGood};
 }
 
 Status HudStatus() {
@@ -572,10 +633,11 @@ void DrawPanel(reshade::api::effect_runtime*) {
 
   const unsigned multiplier = g_settings.multiplier.load();
   panel::View view{
-      .multiplier = {"Multiplier", "Game's choice\0" "2x\0" "3x\0" "4x\0" "5x\0" "6x\0",
+      .multiplier = {"Multiplier", "Game's choice\0" "Dynamic\0" "2x\0" "3x\0" "4x\0" "5x\0" "6x\0",
                      "Overrides what the game asks for.\n"
+                     "Dynamic changes the multiplier to match the screen's refresh rate. It needs DirectX 12 and V-Sync off.\n"
                      "If a change does nothing, turn frame generation off and on in the game.",
-                     multiplier < 2 ? 0 : static_cast<int>(multiplier) - 1, MultiplierStatus()},
+                     static_cast<int>(multiplier), MultiplierStatus()},
       .software_pacing = {"Software pacing", "Automatic\0On\0Off\0",
                           "Try On if the game stutters or freezes at 3x or higher but is smooth at 2x.\n"
                           "Automatic turns it on only for games known to need it. Needs a restart.",
@@ -612,7 +674,7 @@ void DrawPanel(reshade::api::effect_runtime*) {
   panel::Draw(view);
 
   if (view.multiplier.changed) {
-    g_settings.multiplier = view.multiplier.value == 0 ? 0 : static_cast<unsigned>(view.multiplier.value) + 1;
+    g_settings.multiplier = static_cast<unsigned>(view.multiplier.value);
     reshade::set_config_value(nullptr, kSection, "Multiplier", g_settings.multiplier.load());
   }
   if (view.hud_images.changed) {
@@ -648,8 +710,8 @@ void OnDestroySwapchain(reshade::api::swapchain* swapchain, bool) {
 }
 
 void LoadSettings() {
-  unsigned multiplier = 0;
-  if (reshade::get_config_value(nullptr, kSection, "Multiplier", multiplier) && multiplier >= 2 && multiplier <= kMaxMultiplier) {
+  unsigned multiplier = kGamesChoice;
+  if (reshade::get_config_value(nullptr, kSection, "Multiplier", multiplier) && multiplier <= kMaxMultiplier) {
     g_settings.multiplier = multiplier;
   }
   int pacing_mode = 0;
