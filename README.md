@@ -34,6 +34,7 @@ The games it has been tried in, and what each one needs, are under [Compatibilit
 | Cyberpunk 2077 | Yes | 6x, Dynamic | Needed | |
 | DOOM: The Dark Ages | Yes | 4x | Not needed | Update Streamline to 2.14.16 or newer, because it stutters above 2x with the 2.11.1 it ships. |
 | Grand Theft Auto V Enhanced | Yes | 4x | Needed | |
+| Resident Evil Requiem | Yes | 6x, Dynamic | Needed | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
 | RoboCop: Rogue City - Unfinished Business | Yes | 4x | Needed | |
 
 > [!NOTE]
