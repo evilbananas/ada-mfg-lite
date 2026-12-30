@@ -33,9 +33,13 @@ The games it has been tried in, and what each one needs, are under [Compatibilit
 | Clair Obscur: Expedition 33 | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
 | Cyberpunk 2077 | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
 | DOOM: The Dark Ages | Yes | 6x | Not needed | Update Streamline to 2.14.16 or newer, because it stutters above 2x with the 2.11.1 it ships. Frame pacing seems to be tied to GPU utilization. |
+| Final Fantasy VII Rebirth | Yes | 6x, Dynamic | Needed | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
 | Grand Theft Auto V Enhanced | Yes | 4x | Needed | |
+| Metal Eden | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
 | Resident Evil Requiem | Yes | 6x, Dynamic | Needed | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
 | RoboCop: Rogue City - Unfinished Business | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
+| Satisfactory | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
+| The Elder Scrolls IV: Oblivion Remastered | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
 | The Witcher 3: Wild Hunt - Remastered | Yes | 6x, Dynamic | Not needed | |
 
 > [!NOTE]
