@@ -1,14 +1,16 @@
-// Checks DLLs without starting a game: check.exe <nvngx_dlssg or sl.dlss_g DLL>...
+// Checks DLLs without starting a game: check.exe [--no-gpu] <nvngx_dlssg or sl.dlss_g DLL>...
 //
 // Each DLL is mapped without running any of its code, patched, compared with what
 // it should look like, and restored. The replacement kernels are compiled by the
-// installed NVIDIA driver, which needs an RTX 40 card.
+// installed NVIDIA driver, which needs an RTX 40 card. --no-gpu skips that part.
 #include <windows.h>
 
 #include <bcrypt.h>
 
 #include <cstdio>
 #include <filesystem>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 #include "../src/gpu.hpp"
@@ -96,12 +98,15 @@ size_t Differences(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b)
   return count;
 }
 
-void CheckProvider(const pe::Image& image, Cuda& cuda) {
+// `cuda` is null with --no-gpu.
+void CheckProvider(const pe::Image& image, Cuda* cuda) {
   const auto before = Snapshot(image);
   unlock::Provider result;
   unlock::PatchProvider(image, timing::Method::kAuto, result);
   std::printf("    %s\n", result.detail.c_str());
   if (result.state != unlock::Provider::State::kPatched) {
+    // Being too old is expected. Anything else means NVIDIA changed what the patches look for.
+    Expect(result.state == unlock::Provider::State::kTooOld, "can be patched, or is known to be too old");
     Expect(Differences(before, Snapshot(image)) == 0, "left unchanged");
     return;
   }
@@ -115,15 +120,20 @@ void CheckProvider(const pe::Image& image, Cuda& cuda) {
   std::string why;
   Expect(timing::Find(image, kernel, why), "finds the timing kernel");
   std::printf("          %s, %zu pointers, %s\n", kernel.name.c_str(), kernel.pointers.size(), kernel.known ? "known" : "changed");
-  if (!cuda.ready) {
+  if (cuda != nullptr && !cuda->ready) {
     Expect(false, "CUDA is available");
     return;
   }
   for (const auto method : {timing::Method::kEdit, timing::Method::kRtx50}) {
     std::vector<uint8_t> fatbin;
     timing::Method used;
-    const char* name = method == timing::Method::kEdit ? "edited RTX 40 kernel compiles" : "RTX 50 kernel compiles for RTX 40";
-    Expect(timing::Build(kernel, method, fatbin, used, why) && cuda.Compile(fatbin, kernel.name), name);
+    const std::string name = method == timing::Method::kEdit ? "edited RTX 40 kernel" : "RTX 50 kernel for RTX 40";
+    const bool built = timing::Build(kernel, method, fatbin, used, why);
+    if (cuda == nullptr) {
+      Expect(built, ("builds the " + name + " (not compiled)").c_str());
+    } else {
+      Expect(built && cuda->Compile(fatbin, kernel.name), ("compiles the " + name).c_str());
+    }
     // RTX40MFG-Unlock published the hash of its output for the DLLs before 310.9.
     if (method == timing::Method::kEdit && kernel.name == "main_kernel") {
       Expect(Sha256(fatbin) == "19FB3CD5500BFD1FC88F96C36B381E096D6AB1DFC7B1DB02A04D40A00849104B",
@@ -132,12 +142,14 @@ void CheckProvider(const pe::Image& image, Cuda& cuda) {
   }
 
   // Proves that the driver compiles our text and nothing else in the fatbin.
-  timing::Kernel broken = kernel;
-  broken.rtx50.replace(broken.rtx50.find("sub.ftz.f32 %f4"), 3, "xxx");
-  std::vector<uint8_t> bad;
-  timing::Method bad_method;
-  Expect(timing::Build(broken, timing::Method::kRtx50, bad, bad_method, why) && !cuda.Compile(bad, kernel.name),
-         "a broken kernel doesn't compile");
+  if (cuda != nullptr) {
+    timing::Kernel broken = kernel;
+    broken.rtx50.replace(broken.rtx50.find("sub.ftz.f32 %f4"), 3, "xxx");
+    std::vector<uint8_t> bad;
+    timing::Method bad_method;
+    Expect(timing::Build(broken, timing::Method::kRtx50, bad, bad_method, why) && !cuda->Compile(bad, kernel.name),
+           "a broken kernel doesn't compile");
+  }
 
   // A changed RTX 40 kernel must not be edited blindly.
   kernel.known = false;
@@ -155,24 +167,33 @@ void CheckPlugin(const pe::Image& image) {
   std::printf("    frame limit: %s\n", maximum == 0 ? "not found" : (std::to_string(maximum + 1) + "x").c_str());
   Expect(Differences(before, Snapshot(image)) == (maximum == 0 ? 0u : 1u), "changes one byte for the limit, or none");
   limit.Revert();
-  std::printf("    Dynamic mode: %s\n", unlock::HasDynamicMode(image) ? "yes" : "no");
+  const bool dynamic = unlock::HasDynamicMode(image);
+  std::printf("    Dynamic mode: %s\n", dynamic ? "yes" : "no");
   std::string why;
   const bool paced = unlock::PatchPluginPacing(image, pacing, why);
   std::printf("    software pacing: %s\n", paced ? (std::to_string(pacing.Size()) + " places").c_str() : why.c_str());
   pacing.Revert();
   Expect(Differences(before, Snapshot(image)) == 0, "restores exactly");
+  // Older versions can be missing some of these.
+  if (!image.FileVersion().Before(2, 11, 1)) {
+    Expect(maximum != 0 && dynamic && paced, "has the frame limit, Dynamic mode and software pacing");
+  }
 }
 
 }  // namespace
 
 int wmain(int count, wchar_t** arguments) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
-  Cuda cuda;
-  // Both should find an RTX 40 card. Only Windows can miss one, on some laptops.
-  const gpu::Found windows = gpu::FromWindows(), driver = gpu::FromDriver();
-  std::printf("  Windows lists %ls\n  the driver lists %ls\n", windows.name.c_str(), driver.name.c_str());
-  Expect(driver.rtx40 && (windows.rtx40 || windows.name.empty()), "finds the RTX 40 card");
-  for (int i = 1; i < count; ++i) {
+  const bool no_gpu = count > 1 && std::wstring_view(arguments[1]) == L"--no-gpu";
+  std::optional<Cuda> cuda;
+  if (!no_gpu) {
+    cuda.emplace();
+    // Both should find an RTX 40 card. Only Windows can miss one, on some laptops.
+    const gpu::Found windows = gpu::FromWindows(), driver = gpu::FromDriver();
+    std::printf("  Windows lists %ls\n  the driver lists %ls\n", windows.name.c_str(), driver.name.c_str());
+    Expect(driver.rtx40 && (windows.rtx40 || windows.name.empty()), "finds the RTX 40 card");
+  }
+  for (int i = no_gpu ? 2 : 1; i < count; ++i) {
     const auto path = std::filesystem::absolute(arguments[i]);
     std::printf("\n%ls\n", path.c_str());
     const HMODULE module = LoadLibraryExW(path.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
@@ -184,7 +205,8 @@ int wmain(int count, wchar_t** arguments) {
     const bool provider = unlock::IsProvider(*image);
     const bool plugin = unlock::IsPlugin(*image);
     std::printf("  %s %s\n", provider ? "DLSS Frame Generation" : plugin ? "Streamline plugin" : "neither DLL", image->FileVersion().Text().c_str());
-    if (provider) CheckProvider(*image, cuda);
+    if (!provider && !plugin) Expect(false, "is one of NVIDIA's frame generation DLLs");
+    if (provider) CheckProvider(*image, cuda ? &*cuda : nullptr);
     if (plugin) CheckPlugin(*image);
   }
   std::printf("\n%d failure(s)\n", g_failures);

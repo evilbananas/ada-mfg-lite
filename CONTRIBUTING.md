@@ -38,6 +38,10 @@ These run without a game.
 Run `check.exe` on new NVIDIA DLLs too. The driver downloads them as `.bin` files to
 `C:\ProgramData\NVIDIA\NGX\models\dlssg`.
 
+A [daily workflow](.github/workflows/nvidia-releases.yml) opens an issue when NVIDIA releases a new Streamline or DLSS
+version on GitHub, and comments with the result of `check.exe --no-gpu`. That skips compiling the timing fix, which needs
+an RTX 40 card, so run `check.exe` without `--no-gpu` on your PC too.
+
 ## Testing in a game
 
 1. Make sure no other MFG unlock mod is installed.

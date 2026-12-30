@@ -1,0 +1,136 @@
+name: NVIDIA releases
+
+# Opens an issue for each new Streamline or DLSS release, then runs check.exe on its
+# frame generation DLL and comments with the result.
+on:
+  schedule:
+    - cron: "23 14 * * *"
+  workflow_dispatch:
+    inputs:
+      since:
+        description: Report releases after this date (YYYY-MM-DD)
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  find:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      releases: ${{ steps.find.outputs.releases }}
+    steps:
+      - name: Open issues for new releases
+        id: find
+        env:
+          # Everything released before this was already tested.
+          SINCE: ${{ inputs.since || '2026-12-30' }}
+        run: |
+          list() {
+            NAME=$1 REPO=$2 DLL=$3 gh api "repos/$2/releases?per_page=20" --jq '
+              .[] | select(.published_at > env.SINCE)
+              | {name: env.NAME, repo: env.REPO, dll: env.DLL, tag: .tag_name, url: .html_url}'
+          }
+          streamline=$(list "Streamline" NVIDIA-RTX/Streamline sl.dlss_g.dll)
+          # NVIDIA's DLSS repo has the frame generation DLL too.
+          dlss=$(list "DLSS Frame Generation" NVIDIA/DLSS nvngx_dlssg.dll)
+          # Closed issues count too, so a release is only reported once.
+          titles=$(gh issue list --state all --limit 1000 --json title --jq '.[].title')
+
+          found='[]'
+          while read -r release; do
+            [[ -n $release ]] || continue
+            name=$(jq -r .name <<< "$release")
+            tag=$(jq -r .tag <<< "$release")
+            dll=$(jq -r .dll <<< "$release")
+            title="Check $name ${tag#v}"
+            if grep -qxF -- "$title" <<< "$titles"; then
+              echo "Already reported: $title"
+              continue
+            fi
+            body="NVIDIA released [$name ${tag#v}]($(jq -r .url <<< "$release")). The result of \`check.exe --no-gpu\` will be added below."$'\n'
+            if [[ $dll == nvngx_dlssg.dll ]]; then
+              body+=$'\n'"- [ ] Run \`check.exe\` on its \`$dll\` with an RTX 40 card, to compile the timing fix"
+            fi
+            body+=$'\n'"- [ ] Try 3x or higher in a game"
+            issue=$(gh issue create --title "$title" --assignee "$GITHUB_REPOSITORY_OWNER" --body "$body")
+            echo "Opened $issue"
+            found=$(jq -c --argjson release "$release" --arg issue "$issue" '. + [$release + {issue: $issue}]' <<< "$found")
+          done <<< "$streamline"$'\n'"$dlss"
+          echo "releases=$found" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: find
+    if: needs.find.outputs.releases != '[]'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ${{ fromJson(needs.find.outputs.releases) }}
+    env:
+      REPO: ${{ matrix.release.repo }}
+      TAG: ${{ matrix.release.tag }}
+      DLL: ${{ matrix.release.dll }}
+      ISSUE: ${{ matrix.release.issue }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build check.exe
+        run: |
+          # CMake needs MinHook for the addon, even though only check.exe is built.
+          git clone --quiet --depth 1 --branch v1.3.4 https://github.com/TsudaKageyu/minhook.git dependencies/minhook
+          cmake -B build -A x64 -DDEPENDENCIES_DIR="$PWD/dependencies"
+          cmake --build build --config Release --target check
+
+      - name: Download the DLL
+        run: |
+          mkdir download
+          if [[ $DLL == sl.dlss_g.dll ]]; then
+            gh release download "$TAG" --repo "$REPO" --pattern "streamline-sdk-$TAG.zip" --output download/sdk.zip
+            # Windows' tar can read zip files. Git's can't.
+            "$SYSTEMROOT/System32/tar.exe" -xf download/sdk.zip -C download --strip-components 2 "bin/x64/$DLL"
+          else
+            curl -sSfL --retry 3 -o "download/$DLL" "https://raw.githubusercontent.com/$REPO/$TAG/lib/Windows_x86_64/rel/$DLL"
+          fi
+
+      - name: Run check.exe
+        id: check
+        run: |
+          code=0
+          build/Release/check.exe --no-gpu "download/$DLL" > result.txt 2>&1 || code=$?
+          cat result.txt
+          # A crash ends without the failure count.
+          if ! grep -q 'failure(s)' result.txt; then
+            echo "check.exe stopped early with exit code $code" | tee -a result.txt
+          fi
+          if [[ $code == 0 ]]; then verdict=passed; else verdict="found problems"; fi
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+
+      - name: Comment on the issue
+        if: always()
+        env:
+          VERDICT: ${{ steps.check.outputs.verdict }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ -n $VERDICT ]]; then
+            {
+              echo "\`check.exe --no-gpu\` $VERDICT on \`$DLL\` ([log]($RUN_URL))."
+              echo
+              echo '```'
+              tr -d '\r' < result.txt
+              echo '```'
+            } > comment.md
+          else
+            echo "\`$DLL\` couldn't be checked. The [log]($RUN_URL) says why." > comment.md
+          fi
+          gh issue comment "$ISSUE" --body-file comment.md
