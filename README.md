@@ -18,7 +18,8 @@ The games it has been tried in, and what each one needs, are under [Compatibilit
 ## Install
 
 1. Install the latest [ReShade](https://reshade.me) with full add-on support for the game.
-2. Copy `ada-mfg-lite.addon64` to your ReShade add-on folder, default is next to the game's exe.
+2. Download the zip from the [latest release](https://github.com/evilbananas/ada-mfg-lite/releases/latest) and copy
+   `ada-mfg-lite.addon64` from it to your ReShade add-on folder, default is next to the game's exe.
 3. Start the game and pick a higher multiplier in its settings. You can also override it with **Multiplier** in ReShade's
    **MFG Lite** tab.
 
