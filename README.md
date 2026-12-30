@@ -29,13 +29,14 @@ The games it has been tried in, and what each one needs, are under [Compatibilit
 
 | Game | Working | Multipliers tested | NVIDIA App override | Notes |
 |---|---|---|---|---|
-| Black Myth: Wukong | Yes | 4x | Needed | |
+| Black Myth: Wukong | Yes | 6x, Dynamic | Needed | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
 | Clair Obscur: Expedition 33 | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
 | Cyberpunk 2077 | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
-| DOOM: The Dark Ages | Yes | 4x | Not needed | Update Streamline to 2.14.16 or newer, because it stutters above 2x with the 2.11.1 it ships. |
+| DOOM: The Dark Ages | Yes | 6x | Not needed | Update Streamline to 2.14.16 or newer, because it stutters above 2x with the 2.11.1 it ships. Frame pacing seems to be tied to GPU utilization. |
 | Grand Theft Auto V Enhanced | Yes | 4x | Needed | |
 | Resident Evil Requiem | Yes | 6x, Dynamic | Needed | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
-| RoboCop: Rogue City - Unfinished Business | Yes | 4x | Needed | |
+| RoboCop: Rogue City - Unfinished Business | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
+| The Witcher 3: Wild Hunt - Remastered | Yes | 6x, Dynamic | Not needed | |
 
 > [!NOTE]
 > The NVIDIA App override is **DLSS Override - Frame Generation** set to **Latest**. Games marked "Needed" ship a version
@@ -51,7 +52,7 @@ The games it has been tried in, and what each one needs, are under [Compatibilit
 <ins>Multiplier:</ins> Overrides what the game asks for. The **Dynamic** option changes the multiplier while you play, to match your screen's refresh rate. It needs
 DirectX 12 and Streamline 2.11.1 or newer.
 
-<ins>Software pacing:</ins> Off by default. Try it if the game stutters or freezes at 3x or higher. Streamline's normal pacing is preferred over this. It needs a restart when changed.
+<ins>Software pacing:</ins> Off by default. Try it if the game stutters, flickers or freezes at 3x or higher. Streamline's normal pacing is preferred over this. It needs a restart when changed.
 
 <ins>HUD images:</ins> Can fix issues with RenoDX or another HDR mod. Some games send frame generation separate HUD images, including a copy of the picture without the HUD. An HDR mod can leave that copy in a different format from the final picture. Automatic ignores the images when that copy has fewer bits than the final picture. Try Ignore if you see issues, and Use if the HUD smears. It takes effect right away.
 
