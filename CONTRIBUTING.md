@@ -42,6 +42,10 @@ A [daily workflow](.github/workflows/nvidia-releases.yml) opens an issue when NV
 version on GitHub, and comments with the result of `check.exe --no-gpu`. That skips compiling the timing fix, which needs
 an RTX 40 card, so run `check.exe` without `--no-gpu` on your PC too.
 
+The driver can download a version before it's on GitHub. After building, run `tools\mfg-update-check.ps1 -Install` to have
+`check.exe` run on each new download, with a notification for the result. It starts a small program with Windows that
+waits for changes in NVIDIA's folder. `-Uninstall` removes it.
+
 ## Testing in a game
 
 1. Make sure no other MFG unlock mod is installed.
