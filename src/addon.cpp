@@ -208,20 +208,26 @@ sl::Result SetOptions(const sl::ViewportHandle& viewport, const sl::DLSSGOptions
 }
 
 // A game can load two plugins, its own and one the driver downloaded. The one in
-// use is the one slDLSSGSetOptions belongs to. Call with g_lock held.
+// use is the one its functions belong to. RenoDX's DLSS Fix addon puts its own
+// function in place of slDLSSGSetOptions, so slDLSSGGetState is checked too. If
+// neither is in a plugin, only what all of them can do is allowed. Call with g_lock
+// held.
 void UpdatePluginInUse() {
-  const auto function = reinterpret_cast<uint64_t>(g_real_set_options.load());
+  const auto set_options = reinterpret_cast<uint64_t>(g_real_set_options.load());
+  const auto get_state = reinterpret_cast<uint64_t>(g_get_state.load());
   unsigned lowest = 0;
+  bool all_have_dynamic = !g_plugins.empty();
   for (const auto& plugin : g_plugins) {
-    if (const auto image = pe::Open(plugin->base); image && image->Contains(function)) {
+    if (const auto image = pe::Open(plugin->base); image && (image->Contains(set_options) || image->Contains(get_state))) {
       g_plugin_in_use = plugin->base;
       g_plugin_has_dynamic = plugin->has_dynamic;
-      if (plugin->max_generated == 0) break;
       g_plugin_max = plugin->max_generated;
       return;
     }
+    all_have_dynamic = all_have_dynamic && plugin->has_dynamic;
     if (plugin->max_generated != 0 && (lowest == 0 || plugin->max_generated < lowest)) lowest = plugin->max_generated;
   }
+  g_plugin_has_dynamic = all_have_dynamic;
   g_plugin_max = lowest;
 }
 

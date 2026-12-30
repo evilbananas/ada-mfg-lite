@@ -1,7 +1,9 @@
 // Stands in for ReShade, Streamline and its frame generation plugin, and checks what
 // the addon does to the multiplier and mode a game asks for:
-// options.exe <ada-mfg-lite.addon64> <nvngx_dlssg DLL>
+// options.exe <ada-mfg-lite.addon64> <nvngx_dlssg DLL> [wrapped functions]
 // Run it with Multiplier set to 0, 1 (Dynamic) and 2 to 6 in the environment.
+// Wrapped functions is 1 to have slDLSSGSetOptions come from outside the plugin, the
+// way RenoDX's DLSS Fix addon does it, or 2 for slDLSSGGetState as well.
 #include <windows.h>
 
 #include <cstdio>
@@ -19,6 +21,7 @@ namespace {
 DLSSGMode g_mode = DLSSGMode::eOff;  // what the plugin was given last
 unsigned g_generated = 0;
 bool g_dynamic_supported = false, g_refuse_dynamic = false;
+int g_wrapped = 0;
 
 sl::Result SetOptions(const sl::ViewportHandle&, const sl::DLSSGOptions& options) {
   if (g_refuse_dynamic && options.mode == DLSSGMode::eDynamic) return sl::Result::eErrorInvalidParameter;
@@ -29,6 +32,16 @@ sl::Result SetOptions(const sl::ViewportHandle&, const sl::DLSSGOptions& options
 sl::Result GetState(const sl::ViewportHandle&, sl::DLSSGState& state, const sl::DLSSGOptions*) {
   state.bIsDynamicMFGSupported = g_dynamic_supported ? sl::Boolean::eTrue : sl::Boolean::eFalse;
   return sl::Result::eOk;
+}
+
+// Returns a function outside this program that jumps to the given one.
+void* Wrap(void* function) {
+  auto* code = static_cast<uint8_t*>(VirtualAlloc(nullptr, 16, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+  if (code == nullptr) return function;
+  code[0] = 0x48, code[1] = 0xB8;  // mov rax, function
+  std::memcpy(code + 2, &function, sizeof(function));
+  code[10] = 0xFF, code[11] = 0xE0;  // jmp rax
+  return code;
 }
 }  // namespace
 
@@ -41,6 +54,7 @@ API __declspec(noinline) sl::Result FakeGetFeatureFunction(sl::Feature, const ch
   if (std::strcmp(name, "slDLSSGSetOptions") == 0) function = reinterpret_cast<void*>(&SetOptions);
   else if (std::strcmp(name, "slDLSSGGetState") == 0) function = reinterpret_cast<void*>(&GetState);
   else return sl::Result::eErrorInvalidParameter;
+  if (g_wrapped >= (function == reinterpret_cast<void*>(&SetOptions) ? 1 : 2)) function = Wrap(function);
   return sl::Result::eOk;
 }
 #pragma comment(linker, "/export:slInit=FakeInit")
@@ -50,6 +64,7 @@ API __declspec(noinline) sl::Result FakeGetFeatureFunction(sl::Feature, const ch
 int wmain(int count, wchar_t** arguments) {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   if (count < 3) return 2;
+  if (count > 3) g_wrapped = _wtoi(arguments[3]);
   const HMODULE self = GetModuleHandleW(nullptr);
   const HMODULE addon = LoadLibraryW(arguments[1]);
   if (addon == nullptr) return std::printf("can't load the addon: %lu\n", GetLastError()), 1;

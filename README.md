@@ -27,6 +27,8 @@ The games it has been tried in, and what each one needs, are under [Compatibilit
 
 ## Compatibility
 
+Games that aren't in this table may still work. They just haven't been tested.
+
 | Game | Working | Multipliers tested | NVIDIA App override | Notes |
 |---|---|---|---|---|
 | Black Myth: Wukong | Yes | 6x, Dynamic | Needed | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
@@ -34,7 +36,7 @@ The games it has been tried in, and what each one needs, are under [Compatibilit
 | Cyberpunk 2077 | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
 | DOOM: The Dark Ages | Yes | 6x | Not needed | Update Streamline to 2.14.16 or newer, because it stutters above 2x with the 2.11.1 it ships. Frame pacing seems to be tied to GPU utilization. |
 | Final Fantasy VII Rebirth | Yes | 6x, Dynamic | Needed | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
-| Grand Theft Auto V Enhanced | Yes | 4x | Needed | |
+| Grand Theft Auto V Enhanced | Yes | 6x, Dynamic | Needed | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
 | Metal Eden | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
 | Resident Evil Requiem | Yes | 6x, Dynamic | Needed | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
 | RoboCop: Rogue City - Unfinished Business | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |

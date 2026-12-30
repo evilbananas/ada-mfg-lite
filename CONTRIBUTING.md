@@ -33,7 +33,7 @@ These run without a game.
 | `check.exe <dll>...` | The patches fit an `nvngx_dlssg.dll` or `sl.dlss_g.dll`, and the driver can compile the timing fix |
 | `host.exe <addon> <nvngx_dlssg DLL> <sl.interposer.dll>` | The addon loads and patches the DLLs as it would in a game |
 | `tags.exe <addon>` | Which HUD images reach Streamline. Run with `HudImages` set to 0, 1 and 2 in the environment |
-| `options.exe <addon> <nvngx_dlssg DLL>` | Which multiplier reaches Streamline. Run with `Multiplier` set to 0 to 6 in the environment (1 is Dynamic) |
+| `options.exe <addon> <nvngx_dlssg DLL> [1 or 2]` | Which multiplier reaches Streamline. Run with `Multiplier` set to 0 to 6 in the environment (1 is Dynamic). Add 1 or 2 to test with another addon hooking Streamline first |
 
 Run `check.exe` on new NVIDIA DLLs too. The driver downloads them as `.bin` files to
 `C:\ProgramData\NVIDIA\NGX\models\dlssg`.
