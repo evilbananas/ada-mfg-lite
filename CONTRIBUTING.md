@@ -10,7 +10,6 @@ Pull requests for bug fixes are welcome. For anything else, please open an issue
 - If a DLL looks unfamiliar, leave it alone.
 - Find code by its structure, not by DLL size or version.
 - Only change the copy in memory. Don't ship or edit NVIDIA's files.
-- Don't check which game is running. Add what a game needs to the [compatibility table](README.md#compatibility).
 
 ## Building
 
