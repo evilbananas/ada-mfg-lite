@@ -34,6 +34,7 @@ These run without a game.
 | `host.exe <addon> <nvngx_dlssg DLL> <sl.interposer.dll>` | The addon loads and patches the DLLs as it would in a game |
 | `tags.exe <addon>` | Which HUD images reach Streamline. Run with `HudImages` set to 0, 1 and 2 in the environment |
 | `options.exe <addon> <nvngx_dlssg DLL> [1 or 2]` | Which multiplier reaches Streamline. Run with `Multiplier` set to 0 to 6 in the environment (1 is Dynamic). Add 1 or 2 to test with another addon hooking Streamline first |
+| `status.exe` | What the **MFG Lite** tab says in each situation |
 
 Run `check.exe` on new NVIDIA DLLs too. The driver downloads them as `.bin` files to
 `C:\ProgramData\NVIDIA\NGX\models\dlssg`.

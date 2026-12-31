@@ -20,8 +20,8 @@ The games it has been tried in, and what each one needs, are under [Compatibilit
 1. Install the latest [ReShade](https://reshade.me) with full add-on support for the game.
 2. Download the zip from the [latest release](https://github.com/evilbananas/ada-mfg-lite/releases/latest) and copy
    `ada-mfg-lite.addon64` from it to your ReShade add-on folder, default is next to the game's exe.
-3. Start the game and pick a higher multiplier in its settings. You can also override it with **Multiplier** in ReShade's
-   **MFG Lite** tab.
+3. Start the game and pick a higher multiplier in its settings. You can also override it with **Multiplier override** in
+   ReShade's **MFG Lite** tab. The top of the tab shows the multiplier in use, or what to do if it isn't working.
 
 > [!NOTE]
 > Make sure any existing MFG unlock mods are uninstalled.
@@ -56,7 +56,7 @@ Games that aren't in this table may still work. They just haven't been tested.
 
 ## Settings
 
-<ins>Multiplier:</ins> Overrides what the game asks for. The **Dynamic** option changes the multiplier while you play, to match your screen's refresh rate. It needs
+<ins>Multiplier override:</ins> Replaces the game's own setting. The **Dynamic** option changes the multiplier while you play, to match your screen's refresh rate. It needs
 DirectX 12 and Streamline 2.11.1 or newer.
 
 <ins>Software pacing:</ins> Off by default. Try it if the game stutters, flickers or freezes at 3x or higher. Streamline's normal pacing is preferred over this. It needs a restart when changed.

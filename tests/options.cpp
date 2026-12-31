@@ -21,6 +21,7 @@ namespace {
 DLSSGMode g_mode = DLSSGMode::eOff;  // what the plugin was given last
 unsigned g_generated = 0;
 bool g_dynamic_supported = false, g_refuse_dynamic = false;
+int g_state_calls = 0;
 int g_wrapped = 0;
 
 sl::Result SetOptions(const sl::ViewportHandle&, const sl::DLSSGOptions& options) {
@@ -30,6 +31,8 @@ sl::Result SetOptions(const sl::ViewportHandle&, const sl::DLSSGOptions& options
   return sl::Result::eOk;
 }
 sl::Result GetState(const sl::ViewportHandle&, sl::DLSSGState& state, const sl::DLSSGOptions*) {
+  ++g_state_calls;
+  state.numFramesActuallyPresented = 4;
   state.bIsDynamicMFGSupported = g_dynamic_supported ? sl::Boolean::eTrue : sl::Boolean::eFalse;
   return sl::Result::eOk;
 }
@@ -109,6 +112,21 @@ int wmain(int count, wchar_t** arguments) {
   expect("on", DLSSGMode::eOn, 1, on, wanted);
   expect("Auto", DLSSGMode::eAuto, 1, dynamic ? DLSSGMode::eDynamic : DLSSGMode::eAuto, wanted);
   expect("the game's own Dynamic", DLSSGMode::eDynamic, 1, fixed ? DLSSGMode::eOn : DLSSGMode::eDynamic, wanted);
+
+  // The game's own calls to slDLSSGGetState have to get through, and while it makes
+  // them the addon shouldn't add any.
+  function = nullptr;
+  get_function(sl::kFeatureDLSS_G, "slDLSSGGetState", function);
+  const auto get_state = reinterpret_cast<PFun_slDLSSGGetState*>(function);
+  sl::DLSSGState state;
+  g_state_calls = 0;
+  bool passed = function != nullptr && function != reinterpret_cast<void*>(&GetState) &&
+                get_state(sl::ViewportHandle(0), state, nullptr) == sl::Result::eOk && state.numFramesActuallyPresented == 4;
+  expect("on, after the game asked for the state", DLSSGMode::eOn, 1, on, wanted);
+  passed = passed && g_state_calls == 1;
+  if (!passed) ++failures;
+  std::printf("the game's state call: %d in total%s\n", g_state_calls, passed ? "" : "  WRONG");
+
   g_refuse_dynamic = true;
   expect("on, Dynamic refused", DLSSGMode::eOn, 1, DLSSGMode::eOn, wanted);
   g_refuse_dynamic = false;

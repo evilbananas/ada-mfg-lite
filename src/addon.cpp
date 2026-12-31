@@ -23,6 +23,7 @@
 #include "gpu.hpp"
 #include "hud.hpp"
 #include "panel.hpp"
+#include "status.hpp"
 #include "unlock.hpp"
 
 extern "C" __declspec(dllexport) const char* NAME = "Ada MFG Lite";
@@ -34,7 +35,8 @@ namespace {
 constexpr const char* kSection = "ADA_MFG_LITE";
 constexpr const char* kTabTitle = "MFG Lite";
 constexpr unsigned kMaxMultiplier = 6;
-constexpr unsigned kGamesChoice = 0, kDynamic = 1;  // the settings that aren't a multiplier
+constexpr ULONGLONG kShownLasts = 1000;  // milliseconds before g_shown is too old to use
+using status::DynamicProblem, status::kDynamic, status::kGamesChoice, status::Multiple, status::Name, status::Request;
 
 struct Settings {
   std::atomic<unsigned> multiplier{kGamesChoice};  // or kDynamic, or 2 to kMaxMultiplier
@@ -84,7 +86,10 @@ std::atomic<int> g_sent_mode{-1};                // what Streamline was given
 std::atomic<unsigned> g_sent_generated{0};
 std::atomic<int> g_last_result{0};
 std::atomic<unsigned> g_refused{0};              // the last count Streamline turned down
-std::atomic<const char*> g_dynamic_problem{nullptr};  // why Dynamic is wanted but isn't on
+std::atomic<DynamicProblem> g_dynamic_problem{DynamicProblem::kNone};
+std::atomic<unsigned> g_applied{kGamesChoice};   // the multiplier setting SetOptions last used
+std::atomic<unsigned> g_shown{0};                // frames per rendered frame, reported by Streamline
+std::atomic<ULONGLONG> g_shown_at{0};            // when, from GetTickCount64
 std::atomic<bool> g_d3d12{false};
 std::atomic<bool> g_vulkan{false};
 std::atomic<bool> g_sends_hud{false};            // the game tags a HUD-less or UI image
@@ -115,51 +120,76 @@ std::atomic<PFun_slDLSSGGetState*> g_get_state{nullptr};
 std::atomic<bool> g_dynamic_supported{false};
 PFun_slGetFeatureFunction* g_real_get_feature_function = nullptr;
 
-struct Request {
-  sl::DLSSGMode mode;
-  unsigned generated;  // Streamline ignores this in Dynamic mode
-  bool operator==(const Request&) const = default;
-};
-
-std::string Multiple(unsigned generated) { return std::to_string(generated + 1) + "x"; }
-std::string Name(const Request& request) {
-  return request.mode == sl::DLSSGMode::eDynamic ? "Dynamic" : Multiple(request.generated);
-}
-
-// Returns why Dynamic can't be used, or null if it can. Streamline accepts the mode
-// either way and only checks it when a frame is shown. By then it's too late to fall
-// back, and frame generation turns off, so ask first.
-const char* DynamicProblem(const sl::ViewportHandle& viewport) {
-  if (!g_unlocked.load()) return "frame generation isn't unlocked";
-  if (!g_plugin_has_dynamic.load()) return "this Streamline version doesn't have it";
-  if (g_dynamic_supported.load()) return nullptr;
+// Whether Dynamic can be used, and why not. Streamline accepts the mode either way
+// and only checks it when a frame is shown. By then it's too late to fall back, and
+// frame generation turns off, so ask first.
+DynamicProblem CheckDynamic(const sl::ViewportHandle& viewport) {
+  if (!g_unlocked.load()) return DynamicProblem::kLocked;
+  // Updating Streamline doesn't help a Vulkan game, so that reason comes first.
+  if (!g_plugin_has_dynamic.load()) return g_vulkan.load() ? DynamicProblem::kVulkan : DynamicProblem::kOldStreamline;
+  if (g_dynamic_supported.load()) return DynamicProblem::kNone;
   sl::DLSSGState state;
   const auto get_state = g_get_state.load();
   if (get_state != nullptr && get_state(viewport, state, nullptr) == sl::Result::eOk &&
       state.bIsDynamicMFGSupported == sl::Boolean::eTrue) {
     g_dynamic_supported = true;
-    return nullptr;
+    return DynamicProblem::kNone;
   }
-  return g_vulkan.load() ? "it needs DirectX 12" : "Streamline says it isn't supported";
+  return g_vulkan.load() ? DynamicProblem::kVulkan : DynamicProblem::kUnsupported;
 }
 
-Request Override(const sl::ViewportHandle& viewport, const Request& asked) {
-  const unsigned multiplier = g_settings.multiplier.load();
-  const char* problem = nullptr;
+const char* Text(DynamicProblem problem) {
+  switch (problem) {
+    case DynamicProblem::kLocked:        return "frame generation isn't unlocked";
+    case DynamicProblem::kVulkan:        return "it needs DirectX 12";
+    case DynamicProblem::kOldStreamline: return "this Streamline version doesn't have it";
+    case DynamicProblem::kRefused:       return "Streamline refused it";
+    default:                             return "Streamline says it isn't supported";
+  }
+}
+
+void RememberShown(const sl::DLSSGState& state) {
+  if (state.numFramesActuallyPresented < 2 || state.numFramesActuallyPresented > kMaxMultiplier) return;
+  g_shown = state.numFramesActuallyPresented;
+  g_shown_at = GetTickCount64();
+}
+
+// Stands in for slDLSSGGetState, to see how many frames Dynamic is showing.
+sl::Result GetState(const sl::ViewportHandle& viewport, sl::DLSSGState& state, const sl::DLSSGOptions* options) {
+  const sl::Result result = g_get_state.load()(viewport, state, options);
+  if (result == sl::Result::eOk) RememberShown(state);
+  return result;
+}
+
+// Asks for the same number when the game hasn't lately. The header says each call
+// starts the count again, so leave it to games that do ask. This runs in the game's
+// own slDLSSGSetOptions call, because asking while a frame is presented isn't known
+// to be safe.
+void AskShown(const sl::ViewportHandle& viewport) {
+  const ULONGLONG now = GetTickCount64();
+  static std::atomic<ULONGLONG> asked{0};
+  const auto get_state = g_get_state.load();
+  if (get_state == nullptr || now - g_shown_at.load() < kShownLasts / 2 || now - asked.load() < kShownLasts / 4) return;
+  asked = now;
+  sl::DLSSGState state;
+  if (get_state(viewport, state, nullptr) == sl::Result::eOk) RememberShown(state);
+}
+
+Request Override(const sl::ViewportHandle& viewport, const Request& asked, unsigned multiplier, DynamicProblem& problem) {
   Request wanted = asked;
   if (asked.mode == sl::DLSSGMode::eOff || multiplier == kGamesChoice) {
     // Nothing to change.
   } else if (multiplier == kDynamic) {
-    if (asked.mode != sl::DLSSGMode::eDynamic) problem = DynamicProblem(viewport);
-    if (problem == nullptr) wanted.mode = sl::DLSSGMode::eDynamic;
+    if (asked.mode != sl::DLSSGMode::eDynamic) problem = CheckDynamic(viewport);
+    if (problem == DynamicProblem::kNone) wanted.mode = sl::DLSSGMode::eDynamic;
   } else {
     if (asked.mode == sl::DLSSGMode::eDynamic) wanted.mode = sl::DLSSGMode::eOn;
     wanted.generated = multiplier - 1;
     if (const unsigned max = g_plugin_max.load(); max != 0) wanted.generated = (std::min)(wanted.generated, max);
     if (wanted.generated > 1 && !g_unlocked.load()) wanted = asked;
   }
-  if (g_dynamic_problem.exchange(problem) != problem && problem != nullptr) {
-    Warn(std::string("Dynamic can't be used: ") + problem + ". Using the game's own " + Name(asked) + ".");
+  if (problem != DynamicProblem::kNone && g_dynamic_problem.load() != problem) {
+    Warn(std::string("Dynamic can't be used: ") + Text(problem) + ". Using the game's own " + Name(asked) + ".");
   }
   return wanted;
 }
@@ -167,7 +197,9 @@ Request Override(const sl::ViewportHandle& viewport, const Request& asked) {
 sl::Result SetOptions(const sl::ViewportHandle& viewport, const sl::DLSSGOptions& options) {
   const auto real = g_real_set_options.load();
   const Request asked{options.mode, options.numFramesToGenerate};
-  const Request wanted = Override(viewport, asked);
+  const unsigned multiplier = g_settings.multiplier.load();
+  DynamicProblem problem = DynamicProblem::kNone;
+  const Request wanted = Override(viewport, asked, multiplier, problem);
 
   // The struct belongs to the game and its size depends on the game's SDK version,
   // so change the fields in place and put them back instead of copying the struct.
@@ -184,14 +216,17 @@ sl::Result SetOptions(const sl::ViewportHandle& viewport, const sl::DLSSGOptions
       Warn("Streamline refused " + Name(wanted) + " (result " + std::to_string(static_cast<int>(result)) +
            "). Using the game's own " + Name(asked) + ".");
     }
-    if (wanted.mode == sl::DLSSGMode::eDynamic) g_dynamic_problem = "Streamline refused it";
+    if (wanted.mode == sl::DLSSGMode::eDynamic) problem = DynamicProblem::kRefused;
     sent = asked;
     result = real(viewport, options);
   } else if (result == sl::Result::eOk) {
     g_refused = 0;
   }
 
+  g_dynamic_problem = problem;
+  g_applied = multiplier;
   const bool dynamic = sent.mode == sl::DLSSGMode::eDynamic;
+  if (result == sl::Result::eOk && dynamic) AskShown(viewport);
   if (result == sl::Result::eOk && (dynamic || sent.generated > 1)) g_went_above_2x = true;
 
   const int mode = static_cast<int>(asked.mode), sent_mode = static_cast<int>(sent.mode);
@@ -242,11 +277,16 @@ const LoadedPlugin* PluginInUse() {
   return newest;
 }
 
-// Games don't import slDLSSGSetOptions. They ask Streamline for its address, which
-// is where this swaps in SetOptions.
+// Games don't import slDLSSGSetOptions and slDLSSGGetState. They ask Streamline for
+// their addresses, which is where this swaps in SetOptions and GetState.
 sl::Result GetFeatureFunction(sl::Feature feature, const char* name, void*& function) {
   const sl::Result result = g_real_get_feature_function(feature, name, function);
   if (result != sl::Result::eOk || feature != sl::kFeatureDLSS_G || name == nullptr || function == nullptr) return result;
+  if (std::strcmp(name, "slDLSSGGetState") == 0) {
+    g_get_state = reinterpret_cast<PFun_slDLSSGGetState*>(function);
+    function = reinterpret_cast<void*>(&GetState);
+    return result;
+  }
   if (std::strcmp(name, "slDLSSGSetOptions") != 0) return result;
   g_real_set_options = reinterpret_cast<SetOptionsFn>(function);
   void* get_state = nullptr;
@@ -529,67 +569,36 @@ void InspectLoadedDlls() {
 
 // ---------------------------------------------------------------- panel
 
-using panel::Status;
-using panel::Tone;
-
-Status MultiplierStatus() {
+// Call with g_lock held.
+status::Now CurrentStatus(const LoadedProvider* provider, const LoadedPlugin* plugin) {
+  status::Now now;
   const int mode = g_game_mode.load();
-  if (mode < 0) return {"Not started yet"};
-  if (mode == static_cast<int>(sl::DLSSGMode::eOff)) return {"Off in the game"};
-  if (const int error = g_last_result.load(); error != 0) {
-    return {"Streamline returned error " + std::to_string(error), Tone::kProblem};
+  now.started = mode >= 0;
+  now.setting = g_settings.multiplier.load();
+  now.applied = g_applied.load();
+  if (now.started) {
+    now.asked = {static_cast<sl::DLSSGMode>(mode), g_game_generated.load()};
+    now.sent = {static_cast<sl::DLSSGMode>(g_sent_mode.load()), g_sent_generated.load()};
   }
-  const Request asked{static_cast<sl::DLSSGMode>(mode), g_game_generated.load()};
-  const Request sent{static_cast<sl::DLSSGMode>(g_sent_mode.load()), g_sent_generated.load()};
-  const std::string text = (sent.mode == sl::DLSSGMode::eDynamic ? "On, " : "On at ") + Name(sent);
-  if (const char* problem = g_dynamic_problem.load(); problem != nullptr) {
-    return {text + ". Dynamic can't be used: " + problem, Tone::kProblem};
+  now.error = g_last_result.load();
+  now.refused = g_refused.load() != 0;
+  now.dynamic_problem = g_dynamic_problem.load();
+  if (GetTickCount64() - g_shown_at.load() < kShownLasts) now.shown = g_shown.load();
+  now.vulkan = g_vulkan.load();
+  if (provider != nullptr) {
+    now.provider = true;
+    now.provider_state = provider->result.state;
+    now.provider_detail = provider->result.detail;
+    // Some games load it before ReShade loads this addon. That can still be in time.
+    now.unlocked_late = !provider->early && !g_went_above_2x.load();
   }
-  if (const unsigned refused = g_refused.load(); refused != 0) {
-    return {text + ", Streamline refused " + Multiple(refused), Tone::kProblem};
+  if (plugin != nullptr) {
+    now.plugin = true;
+    now.plugin_patched = plugin->patched;
+    now.plugin_max = plugin->max_generated;
+    now.plugin_has_dynamic = plugin->has_dynamic;
   }
-  return {text + (Name(sent) == Name(asked) ? "" : ", the game asked for " + Name(asked)), Tone::kGood};
-}
-
-Status HudStatus() {
-  if (!g_sends_hud.load()) return {"None sent yet"};
-  const std::string text = hud::ShouldIgnore(g_settings.hud_mode.load(), g_hud_mismatch.load()) ? "Ignored" : "Used";
-  const hud::Bits image = g_hud_bits.load(), screen = g_screen_bits.load();
-  if (image == hud::Bits::kUnknown || screen == hud::Bits::kUnknown) return {text};
-  if (image == screen) return {text + ", both " + hud::Name(image)};
-  return {text + ", " + hud::Name(image) + " on " + hud::Name(screen)};
-}
-
-Status PacingStatus(const LoadedPlugin* plugin) {
-  if (g_settings.software_pacing.load() != g_started_pacing) return {"Restart the game to apply", Tone::kProblem};
-  if (plugin == nullptr || !plugin->patched) return {};
-  if (!plugin->pacing_problem.empty()) return {"Not applied: " + plugin->pacing_problem, Tone::kProblem};
-  return {plugin->software_pacing ? "On" : "Off"};
-}
-
-Status ProviderStatus(const LoadedProvider* provider) {
-  using State = unlock::Provider::State;
-  if (provider == nullptr) return {"Not loaded yet"};
-  switch (provider->result.state) {
-    case State::kPatched:
-      // Some games load it before ReShade loads this addon. That can still be in time.
-      if (provider->early || g_went_above_2x.load()) return {"Unlocked", Tone::kGood};
-      return {"Unlocked late, so the game may still stop at 2x", Tone::kProblem};
-    case State::kTooOld:
-      return {"Too old. Set the NVIDIA App's frame generation override to Latest.", Tone::kProblem};
-    case State::kAlreadyPatched:
-      return {"Another mod already unlocked it", Tone::kProblem};
-    default:
-      return {"Not unlocked: " + provider->result.detail, Tone::kProblem};
-  }
-}
-
-Status PluginStatus(const LoadedPlugin* plugin) {
-  if (plugin == nullptr) return {"Not loaded yet"};
-  if (!plugin->patched) return {};
-  if (plugin->max_generated == 0) return {"Its frame limit wasn't found", Tone::kProblem};
-  if (plugin->max_generated == 1) return {"Too old for more than 2x", Tone::kProblem};
-  return {"Up to " + Multiple(plugin->max_generated)};
+  return now;
 }
 
 template <typename List>
@@ -600,30 +609,12 @@ std::string Paths(const List& dlls) {
 }
 
 void DrawPanel(reshade::api::effect_runtime*) {
+  panel::View view{.footer = "Ada MFG Lite " VERSION_TEXT};
   if (!g_supported_gpu.load()) {
-    ImGui::TextWrapped("This only works on GeForce RTX 40 cards. Found: %s. Nothing was changed.", g_gpu_name.c_str());
+    view.summary = status::Unsupported(g_gpu_name);
+    panel::Draw(view);
     return;
   }
-
-  const unsigned multiplier = g_settings.multiplier.load();
-  panel::View view{
-      .multiplier = {"Multiplier", "Game's choice\0" "Dynamic\0" "2x\0" "3x\0" "4x\0" "5x\0" "6x\0",
-                     "Overrides what the game asks for.\n"
-                     "Dynamic changes the multiplier to match the screen's refresh rate. It needs DirectX 12.\n"
-                     "If a change does nothing, turn frame generation off and on in the game.",
-                     static_cast<int>(multiplier), MultiplierStatus()},
-      .software_pacing = {"Software pacing", "Off\0On\0",
-                          "Try this if the game stutters or freezes at 3x or higher but is smooth at 2x.\n"
-                          "Leave it off otherwise, because it spaces frames less evenly. Needs a restart.",
-                          g_settings.software_pacing.load() ? 1 : 0},
-      .hud_images = {"HUD images", "Automatic\0Use\0Ignore\0",
-                     "Try Ignore if moving objects have outlines, and Use if the HUD smears.\n"
-                     "Automatic ignores them when they have fewer bits than the final picture, which HDR mods can cause.",
-                     static_cast<int>(g_settings.hud_mode.load()), HudStatus()},
-      .addon = {"Ada MFG Lite", VERSION_TEXT},
-      .frame_generation = {"Frame Generation", "-"},
-      .streamline = {"Streamline", "-"},
-  };
 
   AcquireSRWLockShared(&g_lock);
   // Games can load several. The newest is normally the NVIDIA App's override, which
@@ -633,28 +624,52 @@ void DrawPanel(reshade::api::effect_runtime*) {
     if (provider == nullptr || provider->version.Before(loaded->version)) provider = loaded.get();
   }
   const LoadedPlugin* plugin = PluginInUse();
-  view.software_pacing.status = PacingStatus(plugin);
-  view.frame_generation.status = ProviderStatus(provider);
-  view.streamline.status = PluginStatus(plugin);
-  if (provider != nullptr) view.frame_generation.value = provider->version.Text();
-  if (plugin != nullptr) view.streamline.value = plugin->version.Text();
-  view.frame_generation.tooltip = Paths(g_providers);
-  view.streamline.tooltip = Paths(g_plugins);
+  const status::Now now = CurrentStatus(provider, plugin);
+  const std::string pacing_problem = plugin != nullptr ? plugin->pacing_problem : "";
+  view.facts = {
+      {"Frame Generation", provider != nullptr ? provider->version.Text() : "-", status::ProviderNote(now), Paths(g_providers)},
+      {"Streamline", plugin != nullptr ? plugin->version.Text() : "-", status::PluginNote(now), Paths(g_plugins)},
+  };
   ReleaseSRWLockShared(&g_lock);
+
+  view.summary = status::Summarize(now);
+  const hud::Mode hud_mode = g_settings.hud_mode.load();
+  if (g_sends_hud.load()) {
+    view.facts.push_back({"HUD images", hud::ShouldIgnore(hud_mode, g_hud_mismatch.load()) ? "Ignored" : "Used",
+                          status::HudNote(g_hud_bits.load(), g_screen_bits.load())});
+  } else {
+    view.facts.push_back({"HUD images", "-", {"None sent yet"}});
+  }
+
+  const bool pacing = g_settings.software_pacing.load();
+  view.choices = {
+      {"Multiplier override", "Game's choice\0" "Dynamic\0" "2x\0" "3x\0" "4x\0" "5x\0" "6x\0",
+       "Replaces the game's own setting. Dynamic matches your screen's refresh rate.",
+       "Dynamic needs DirectX 12 and Streamline 2.11.1 or newer.", static_cast<int>(now.setting)},
+      {"Software pacing", "Off\0On\0", "Try this if the game stutters, flickers or freezes at 3x or higher.",
+       "Leave it off if the game is smooth, because it spaces frames less evenly. Needs a restart.", pacing ? 1 : 0,
+       status::PacingNote(pacing, g_started_pacing, pacing_problem)},
+      {"HUD images", "Automatic\0Use\0Ignore\0", "Try Ignore if moving objects have outlines, or Use if the HUD smears.",
+       "Automatic ignores them when they have fewer bits than the final picture, which HDR mods can cause.",
+       static_cast<int>(hud_mode)},
+  };
 
   panel::Draw(view);
 
-  if (view.multiplier.changed) {
-    g_settings.multiplier = static_cast<unsigned>(view.multiplier.value);
+  const auto& multiplier = view.choices[0];
+  const auto& software_pacing = view.choices[1];
+  const auto& hud_images = view.choices[2];
+  if (multiplier.changed) {
+    g_settings.multiplier = static_cast<unsigned>(multiplier.value);
     reshade::set_config_value(nullptr, kSection, "Multiplier", g_settings.multiplier.load());
   }
-  if (view.hud_images.changed) {
-    g_settings.hud_mode = static_cast<hud::Mode>(view.hud_images.value);
-    reshade::set_config_value(nullptr, kSection, "HudImages", view.hud_images.value);
+  if (software_pacing.changed) {
+    g_settings.software_pacing = software_pacing.value == 1;
+    reshade::set_config_value(nullptr, kSection, "SoftwarePacing", software_pacing.value);
   }
-  if (view.software_pacing.changed) {
-    g_settings.software_pacing = view.software_pacing.value == 1;
-    reshade::set_config_value(nullptr, kSection, "SoftwarePacing", view.software_pacing.value);
+  if (hud_images.changed) {
+    g_settings.hud_mode = static_cast<hud::Mode>(hud_images.value);
+    reshade::set_config_value(nullptr, kSection, "HudImages", hud_images.value);
   }
 }
 

@@ -43,6 +43,12 @@ target_compile_options(options PRIVATE /W4 /utf-8 /external:W0)
 target_compile_definitions(options PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_include_directories(options SYSTEM PRIVATE ${DEPENDENCIES_DIR}/Streamline/include)
 
+add_executable(status tests/status.cpp)
+target_compile_options(status PRIVATE /W4 /utf-8 /external:W0)
+target_compile_definitions(status PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+# ImGui only for its types. The test never draws, so nothing from it has to be linked.
+target_include_directories(status SYSTEM PRIVATE ${DEPENDENCIES_DIR}/Streamline/include ${DEPENDENCIES_DIR}/reshade/deps/imgui)
+
 add_executable(mfg-update-check WIN32 tools/mfg-update-check.cpp)
 target_compile_options(mfg-update-check PRIVATE /W4 /utf-8)
 target_compile_definitions(mfg-update-check PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
