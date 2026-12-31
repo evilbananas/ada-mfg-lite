@@ -3,11 +3,13 @@
 #include <windows.h>
 
 #include <d3d12.h>
+#include <dxgi.h>
 #include <winternl.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -23,6 +25,7 @@
 #include "gpu.hpp"
 #include "hud.hpp"
 #include "panel.hpp"
+#include "stats.hpp"
 #include "status.hpp"
 #include "unlock.hpp"
 
@@ -34,7 +37,7 @@ namespace {
 
 constexpr const char* kSection = "ADA_MFG_LITE";
 constexpr const char* kTabTitle = "MFG Lite";
-constexpr unsigned kMaxMultiplier = 6;
+using stats::kMaxMultiplier;
 constexpr ULONGLONG kShownLasts = 1000;  // milliseconds before g_shown is too old to use
 using status::DynamicProblem, status::kDynamic, status::kGamesChoice, status::Multiple, status::Name, status::Request;
 
@@ -43,6 +46,7 @@ struct Settings {
   std::atomic<bool> software_pacing{false};
   std::atomic<int> timing_method{0};  // timing::Method. Only in ReShade.ini, for testing
   std::atomic<hud::Mode> hud_mode{hud::Mode::kAuto};
+  std::atomic<bool> stats{false};
 } g_settings;
 
 // Everything the panel shows about one DLL.
@@ -98,6 +102,14 @@ std::atomic<hud::Bits> g_hud_bits{hud::Bits::kUnknown};
 std::atomic<hud::Bits> g_screen_bits{hud::Bits::kUnknown};
 SRWLOCK g_screens_lock = SRWLOCK_INIT;
 hud::Screens g_screens;
+SRWLOCK g_stats_lock = SRWLOCK_INIT;             // guards the ones below
+uint32_t g_real_frames = 0;                      // that the game has started
+stats::FrameIds g_frame_ids;
+stats::Meter g_meter;
+stats::Rates g_rates;
+const void* g_main_screen = nullptr;             // the largest swap chain, the one that's measured
+uint64_t g_main_area = 0;
+uint32_t g_presents = 0;                         // of the main swap chain, where DXGI doesn't count them
 std::string g_gpu_name;
 bool g_started_pacing = false;  // the software pacing setting this run started with
 
@@ -410,6 +422,102 @@ sl::Result SetTagForFrame(const sl::FrameToken& frame, const sl::ViewportHandle&
                   [&](const sl::ResourceTag* sent) { return g_real_set_tag_for_frame(frame, viewport, sent, count, commands); });
 }
 
+// ---------------------------------------------------------------- stats
+
+PFun_slGetNewFrameToken* g_real_get_new_frame_token = nullptr;
+
+// Games ask for a token for each frame they render, also with frame generation off.
+sl::Result GetNewFrameToken(sl::FrameToken*& token, const uint32_t* index) {
+  const sl::Result result = g_real_get_new_frame_token(token, index);
+  if (result != sl::Result::eOk || token == nullptr) return result;
+  const uint32_t id = *token;
+  AcquireSRWLockExclusive(&g_stats_lock);
+  if (g_frame_ids.IsNew(id)) ++g_real_frames;
+  ReleaseSRWLockExclusive(&g_stats_lock);
+  return result;
+}
+
+bool Generating() {
+  return g_sent_mode.load() > static_cast<int>(sl::DLSSGMode::eOff) && g_last_result.load() == 0;
+}
+
+bool Dynamic() { return g_sent_mode.load() == static_cast<int>(sl::DLSSGMode::eDynamic); }
+
+stats::Rates CurrentRates() {
+  AcquireSRWLockShared(&g_stats_lock);
+  const stats::Rates rates = g_rates;
+  ReleaseSRWLockShared(&g_stats_lock);
+  return rates;
+}
+
+void OnPresent(reshade::api::command_queue*, reshade::api::swapchain* swapchain, const reshade::api::rect*,
+               const reshade::api::rect*, uint32_t, const reshade::api::rect*) {
+  // VR headsets have no window, and what ReShade has for them isn't a DXGI swap chain.
+  if (swapchain->get_hwnd() == nullptr) return;
+  const auto api = swapchain->get_device()->get_api();
+  const bool vulkan = api == reshade::api::device_api::vulkan;
+  const bool dxgi = api == reshade::api::device_api::d3d10 || api == reshade::api::device_api::d3d11 ||
+                    api == reshade::api::device_api::d3d12;
+  // DXGI's own count has the generated frames even if ReShade doesn't see them.
+  UINT final = 0;
+  if (dxgi) {
+    const auto native = reinterpret_cast<IDXGISwapChain*>(swapchain->get_native());
+    if (native == nullptr || FAILED(native->GetLastPresentCount(&final))) return;
+  }
+  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  AcquireSRWLockExclusive(&g_stats_lock);
+  if (g_main_screen == nullptr) g_main_screen = swapchain;
+  bool changed = false;
+  if (g_main_screen == swapchain) {
+    if (!dxgi) final = ++g_presents;
+    if (g_meter.Add(now, final, g_real_frames)) {
+      const unsigned before = g_rates.multiplier;
+      g_rates = g_meter.Now();
+      // It's not known whether ReShade sees the generated frames in Vulkan. Dynamic
+      // doesn't work there, so the multiplier is the one Streamline was given.
+      if (vulkan && Generating()) g_rates = stats::FromMultiplier(g_rates, g_sent_generated.load() + 1);
+      changed = g_rates.multiplier != before;
+    }
+  }
+  const stats::Rates rates = g_rates;
+  ReleaseSRWLockExclusive(&g_stats_lock);
+
+  static std::atomic<int> lines{0};
+  if (!changed || !Generating() || rates.multiplier == 0 || lines.fetch_add(1) >= 30) return;
+  const bool known = GetTickCount64() - g_shown_at.load() < kShownLasts;
+  Info("Showing " + stats::Line(rates, true, Dynamic()) + (known ? ". Streamline says " + std::to_string(g_shown.load()) + "x." : "."));
+}
+
+void DrawStats(reshade::api::effect_runtime*) {
+  const std::string text = stats::Line(CurrentRates(), Generating(), Dynamic());
+  if (text.empty()) return;
+  const float gap = 0.5f * ImGui::GetFontSize();
+  ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x - gap, gap), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+  ImGui::SetNextWindowBgAlpha(0.5f);
+  if (ImGui::Begin("Ada MFG Lite stats", nullptr,
+                   ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoMove |
+                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoFocusOnAppearing |
+                       ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::TextUnformatted(text.c_str());
+  }
+  ImGui::End();
+}
+
+// ReShade draws its interface on every frame while an addon listens to this event, so
+// only listen while the stats are on.
+void ShowStats(bool show) {
+  static bool showing = false;
+  if (show == showing) return;
+  showing = show;
+  if (show) {
+    reshade::register_event<reshade::addon_event::reshade_overlay>(&DrawStats);
+  } else {
+    reshade::unregister_event<reshade::addon_event::reshade_overlay>(&DrawStats);
+  }
+}
+
+// ---------------------------------------------------------------- hooks
+
 template <typename Function>
 bool Hook(void* target, Function* replacement, Function*& real) {
   return target != nullptr &&
@@ -434,6 +542,9 @@ void HookInterposer(const pe::Image& image) {
   const bool tag = Hook(image.Export("slSetTag"), &SetTag, g_real_set_tag);
   const bool tag_for_frame = Hook(image.Export("slSetTagForFrame"), &SetTagForFrame, g_real_set_tag_for_frame);
   if (!tag && !tag_for_frame) Warn("Couldn't hook Streamline's image tags. Ignoring the HUD images won't work.");
+  if (!Hook(image.Export("slGetNewFrameToken"), &GetNewFrameToken, g_real_get_new_frame_token)) {
+    Warn("Couldn't hook Streamline's frame tokens. The real fps won't be known.");
+  }
   Info("Hooked Streamline " + image.FileVersion().Text() + ".");
 }
 
@@ -583,7 +694,8 @@ status::Now CurrentStatus(const LoadedProvider* provider, const LoadedPlugin* pl
   now.error = g_last_result.load();
   now.refused = g_refused.load() != 0;
   now.dynamic_problem = g_dynamic_problem.load();
-  if (GetTickCount64() - g_shown_at.load() < kShownLasts) now.shown = g_shown.load();
+  now.shown = CurrentRates().multiplier;
+  if (now.shown == 0 && GetTickCount64() - g_shown_at.load() < kShownLasts) now.shown = g_shown.load();
   now.vulkan = g_vulkan.load();
   if (provider != nullptr) {
     now.provider = true;
@@ -652,6 +764,9 @@ void DrawPanel(reshade::api::effect_runtime*) {
       {"HUD images", "Automatic\0Use\0Ignore\0", "Try Ignore if moving objects have outlines, or Use if the HUD smears.",
        "Automatic ignores them when they have fewer bits than the final picture, which HDR mods can cause.",
        static_cast<int>(hud_mode)},
+      {"On-screen stats", "Off\0On\0", "Shows the multiplier, real fps and final fps in the top right, like 4x | 60 / 240 fps.",
+       "Real fps leaves out the generated frames. In Vulkan games, final fps is worked out from the multiplier.",
+       g_settings.stats.load() ? 1 : 0},
   };
 
   panel::Draw(view);
@@ -659,6 +774,7 @@ void DrawPanel(reshade::api::effect_runtime*) {
   const auto& multiplier = view.choices[0];
   const auto& software_pacing = view.choices[1];
   const auto& hud_images = view.choices[2];
+  const auto& on_screen = view.choices[3];
   if (multiplier.changed) {
     g_settings.multiplier = static_cast<unsigned>(multiplier.value);
     reshade::set_config_value(nullptr, kSection, "Multiplier", g_settings.multiplier.load());
@@ -670,6 +786,11 @@ void DrawPanel(reshade::api::effect_runtime*) {
   if (hud_images.changed) {
     g_settings.hud_mode = static_cast<hud::Mode>(hud_images.value);
     reshade::set_config_value(nullptr, kSection, "HudImages", hud_images.value);
+  }
+  if (on_screen.changed) {
+    g_settings.stats = on_screen.value == 1;
+    reshade::set_config_value(nullptr, kSection, "OnScreenStats", on_screen.value);
+    ShowStats(g_settings.stats.load());
   }
 }
 
@@ -683,12 +804,31 @@ void OnInitSwapchain(reshade::api::swapchain* swapchain, bool) {
   AcquireSRWLockExclusive(&g_screens_lock);
   g_screens.Set(swapchain, {desc.texture.width, desc.texture.height, hud::FromDxgi(static_cast<uint32_t>(desc.texture.format))});
   ReleaseSRWLockExclusive(&g_screens_lock);
+
+  const uint64_t area = uint64_t{desc.texture.width} * desc.texture.height;
+  AcquireSRWLockExclusive(&g_stats_lock);
+  if (g_main_screen == nullptr || g_main_screen == swapchain || area >= g_main_area) {
+    g_main_screen = swapchain;
+    g_main_area = area;
+    g_meter = {};
+    g_rates = {};
+  }
+  ReleaseSRWLockExclusive(&g_stats_lock);
 }
 
 void OnDestroySwapchain(reshade::api::swapchain* swapchain, bool) {
   AcquireSRWLockExclusive(&g_screens_lock);
   g_screens.Remove(swapchain);
   ReleaseSRWLockExclusive(&g_screens_lock);
+
+  AcquireSRWLockExclusive(&g_stats_lock);
+  if (g_main_screen == swapchain) {
+    g_main_screen = nullptr;
+    g_main_area = 0;
+    g_meter = {};
+    g_rates = {};
+  }
+  ReleaseSRWLockExclusive(&g_stats_lock);
 }
 
 void LoadSettings() {
@@ -705,6 +845,8 @@ void LoadSettings() {
   if (reshade::get_config_value(nullptr, kSection, "HudImages", hud_mode) && hud_mode >= 0 && hud_mode <= 2) {
     g_settings.hud_mode = static_cast<hud::Mode>(hud_mode);
   }
+  int stats = 0;
+  if (reshade::get_config_value(nullptr, kSection, "OnScreenStats", stats)) g_settings.stats = stats == 1;
   int method = 0;
   if (reshade::get_config_value(nullptr, kSection, "TimingFix", method) && method >= 0 && method <= 2) {
     g_settings.timing_method = method;
@@ -724,9 +866,13 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE reshade_m
   reshade::register_event<reshade::addon_event::init_device>(&OnInitDevice);
   reshade::register_event<reshade::addon_event::init_swapchain>(&OnInitSwapchain);
   reshade::register_event<reshade::addon_event::destroy_swapchain>(&OnDestroySwapchain);
+  reshade::register_event<reshade::addon_event::present>(&OnPresent);
 
   static bool started = false;
-  if (started) return true;
+  if (started) {
+    ShowStats(g_settings.stats.load() && g_supported_gpu.load());
+    return true;
+  }
   started = true;
   for (const HMODULE module : {addon, reshade_module}) {
     HMODULE pinned = nullptr;
@@ -743,12 +889,15 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE reshade_m
     Warn("This only works on GeForce RTX 40 cards. Found: " + g_gpu_name + ". Nothing will be changed.");
     return true;
   }
+  ShowStats(g_settings.stats.load());
   WatchDlls();
   InspectLoadedDlls();
   return true;
 }
 
 extern "C" __declspec(dllexport) void AddonUninit(HMODULE addon, HMODULE reshade_module) {
+  ShowStats(false);
+  reshade::unregister_event<reshade::addon_event::present>(&OnPresent);
   reshade::unregister_event<reshade::addon_event::init_device>(&OnInitDevice);
   reshade::unregister_event<reshade::addon_event::destroy_swapchain>(&OnDestroySwapchain);
   reshade::unregister_event<reshade::addon_event::init_swapchain>(&OnInitSwapchain);

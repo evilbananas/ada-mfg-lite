@@ -41,7 +41,7 @@ struct Now {
   int error = 0;                    // Streamline's last result
   bool refused = false;             // Streamline turned down the override
   DynamicProblem dynamic_problem = DynamicProblem::kNone;
-  unsigned shown = 0;  // frames per rendered frame that Streamline reported, 0 if unknown
+  unsigned shown = 0;  // frames per rendered frame, measured or from Streamline. 0 if unknown
   bool vulkan = false;
 
   bool provider = false;  // nvngx_dlssg.dll is loaded
@@ -108,12 +108,11 @@ inline panel::Summary Summarize(const Now& now) {
   }
 
   std::string running = "Running ";
-  if (now.sent.mode != sl::DLSSGMode::eDynamic) {
-    running += "at " + Multiple(now.sent.generated);
-  } else if (now.shown >= 2) {
-    running += "at " + std::to_string(now.shown) + "x (Dynamic)";
+  const bool dynamic = now.sent.mode == sl::DLSSGMode::eDynamic;
+  if (now.shown >= 2) {
+    running += "at " + std::to_string(now.shown) + "x" + (dynamic ? " (Dynamic)" : "");
   } else {
-    running += "in Dynamic";
+    running += dynamic ? "in Dynamic" : "at " + Multiple(now.sent.generated);
   }
 
   // Some games only set their options when frame generation is switched on.
@@ -138,6 +137,11 @@ inline panel::Summary Summarize(const Now& now) {
     return {running + ", not " + wanted, detail, Tone::kProblem};
   }
 
+  // Games can leave it on in menus and loading screens without generating anything.
+  if (now.shown == 1) {
+    return {"Frame generation is paused", "It's set to " + Name(now.sent) + ", but no generated frames are being shown.",
+            Tone::kPlain};
+  }
   if (now.setting == kGamesChoice) return {running, "Using the game's own setting.", Tone::kGood};
   if (Name(now.sent) == Name(now.asked)) return {running, "Same as the game asked for.", Tone::kGood};
   return {running, "The game asked for " + Name(now.asked) + ".", Tone::kGood};

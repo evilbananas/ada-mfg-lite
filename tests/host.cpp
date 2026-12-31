@@ -1,6 +1,7 @@
 // Loads the addon the way ReShade does, then DLLs the way a game does, and checks
 // that the addon patches them before their own code runs:
 // host.exe <ada-mfg-lite.addon64> <nvngx_dlssg DLL> <sl.interposer.dll>
+// Run it with OnScreenStats set to 0 and 1 in the environment.
 #include <windows.h>
 
 #include <cstdio>
@@ -14,13 +15,18 @@ int wmain(int count, wchar_t** arguments) {
   using Uninit = void (*)(HMODULE, HMODULE);
   const HMODULE self = GetModuleHandleW(nullptr);
 
+  char setting[8] = {};
+  size_t size = sizeof(setting);
+  const bool stats = ReShadeGetConfigValue(nullptr, nullptr, "", "OnScreenStats", setting, &size) && setting[0] == '1';
+  const int events = stats ? 5 : 4;
+
   // Twice, because ReShade reloads its addons when a game makes a temporary device.
   for (int round = 0; round < 2; ++round) {
     const HMODULE addon = LoadLibraryW(arguments[1]);
     if (addon == nullptr) return std::printf("can't load the addon: %lu\n", GetLastError()), 1;
     const auto init = reinterpret_cast<Init>(reinterpret_cast<void*>(GetProcAddress(addon, "AddonInit")));
     const auto uninit = reinterpret_cast<Uninit>(reinterpret_cast<void*>(GetProcAddress(addon, "AddonUninit")));
-    if (!init(addon, self) || g_registered != 1 || g_overlays != 1 || g_events != 3) return std::printf("round %d didn't register\n", round), 1;
+    if (!init(addon, self) || g_registered != 1 || g_overlays != 1 || g_events != events) return std::printf("round %d didn't register\n", round), 1;
     if (round == 0) {
       uninit(addon, self);
       FreeLibrary(addon);

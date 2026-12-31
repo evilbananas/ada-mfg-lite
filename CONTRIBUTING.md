@@ -31,10 +31,10 @@ These run without a game.
 | Command | Checks |
 |---|---|
 | `check.exe <dll>...` | The patches fit an `nvngx_dlssg.dll` or `sl.dlss_g.dll`, and the driver can compile the timing fix |
-| `host.exe <addon> <nvngx_dlssg DLL> <sl.interposer.dll>` | The addon loads and patches the DLLs as it would in a game |
+| `host.exe <addon> <nvngx_dlssg DLL> <sl.interposer.dll>` | The addon loads and patches the DLLs as it would in a game. Run with `OnScreenStats` set to 0 and 1 in the environment |
 | `tags.exe <addon>` | Which HUD images reach Streamline. Run with `HudImages` set to 0, 1 and 2 in the environment |
 | `options.exe <addon> <nvngx_dlssg DLL> [1 or 2]` | Which multiplier reaches Streamline. Run with `Multiplier` set to 0 to 6 in the environment (1 is Dynamic). Add 1 or 2 to test with another addon hooking Streamline first |
-| `status.exe` | What the **MFG Lite** tab says in each situation |
+| `status.exe` | What the **MFG Lite** tab and the on-screen stats say in each situation |
 
 Run `check.exe` on new NVIDIA DLLs too. The driver downloads them as `.bin` files to
 `C:\ProgramData\NVIDIA\NGX\models\dlssg`.
@@ -53,7 +53,10 @@ waits for changes in NVIDIA's folder. `-Uninstall` removes it.
 2. Turn on frame generation and check the **MFG Lite** tab.
 3. Look for `[Ada MFG Lite]` in `ReShade.log`. It should have an `Unlocked` line and one like
    `the game asked for 4x, Streamline got 4x (result 0)`.
-4. If something looks wrong, compare it with 2x in the same spot and change one thing at a time.
+4. Look for a line like `Showing 4x | 60 / 240 fps. Streamline says 4x.` The two multipliers should match. The second one
+   is left out when Streamline hasn't given it. To check the fps too, compare it with
+   [PresentMon](https://github.com/GameTechDev/PresentMon).
+5. If something looks wrong, compare it with 2x in the same spot and change one thing at a time.
 
 If motion is uneven, try the other timing fix. Set `TimingFix` under `[ADA_MFG_LITE]` in `ReShade.ini` to 1 for the
 edited RTX 40 kernel or 2 for the RTX 50 one. 0 is automatic.

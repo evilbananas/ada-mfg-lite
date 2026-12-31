@@ -65,6 +65,8 @@ DirectX 12 and Streamline 2.11.1 or newer.
 
 <ins>HUD images:</ins> Can fix issues with RenoDX or another HDR mod. Some games send frame generation separate HUD images, including a copy of the picture without the HUD. An HDR mod can leave that copy in a different format from the final picture. Automatic ignores the images when that copy has fewer bits than the final picture. Try Ignore if you see issues, and Use if the HUD smears. It takes effect right away.
 
+<ins>On-screen stats:</ins> Shows the multiplier, real fps and final fps in the top right, like `4x | 60 / 240 fps`. With frame generation off it only shows the fps. In DirectX 12 games all three are measured. In Vulkan games the multiplier is the one that was set, and final fps is worked out from it.
+
 ## Credits
 
 - [dashdogy](https://github.com/dashdogy/MFG-Unlocker) found the timing problem and its fix.
