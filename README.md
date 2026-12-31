@@ -31,7 +31,7 @@ The games it has been tried in, and what each one needs, are under [Compatibilit
 Games that aren't in this table may still work. They just haven't been tested.
 
 | Game | Working | Multipliers tested | Setup | Notes |
-|---|---|---|---|---|
+|---|:---:|---|---|---|
 | Black Myth: Wukong | ✅ | 6x, Dynamic | [O], [S] | |
 | Clair Obscur: Expedition 33 | ✅ | 6x, Dynamic | [O], [D] | |
 | Cyberpunk 2077 | ✅ | 6x, Dynamic | [O], [D] | |
