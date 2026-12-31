@@ -30,24 +30,26 @@ The games it has been tried in, and what each one needs, are under [Compatibilit
 
 Games that aren't in this table may still work. They just haven't been tested.
 
-| Game | Working | Multipliers tested | NVIDIA App override | Notes |
+| Game | Working | Multipliers tested | Setup | Notes |
 |---|---|---|---|---|
-| Black Myth: Wukong | Yes | 6x, Dynamic | Needed | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
-| Clair Obscur: Expedition 33 | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
-| Cyberpunk 2077 | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
-| DOOM: The Dark Ages | Yes | 6x | Not needed | Update Streamline to 2.14.16 or newer, because it stutters above 2x with the 2.11.1 it ships. Frame pacing seems to be tied to GPU utilization. |
-| Final Fantasy VII Rebirth | Yes | 6x, Dynamic | Needed | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
-| Grand Theft Auto V Enhanced | Yes | 6x, Dynamic | Needed | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
-| Metal Eden | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
-| Resident Evil Requiem | Yes | 6x, Dynamic | Needed | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
-| RoboCop: Rogue City - Unfinished Business | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
-| Satisfactory | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
-| The Elder Scrolls IV: Oblivion Remastered | Yes | 6x, Dynamic | Needed | Gets the latest Streamline from NVIDIA's driver. |
-| The Witcher 3: Wild Hunt - Remastered | Yes | 6x, Dynamic | Not needed | |
+| Black Myth: Wukong | ✅ | 6x, Dynamic | O, S | |
+| Clair Obscur: Expedition 33 | ✅ | 6x, Dynamic | O, D | |
+| Cyberpunk 2077 | ✅ | 6x, Dynamic | O, D | |
+| DOOM: The Dark Ages | ✅ | 6x | S | Stutters above 2x with the Streamline 2.11.1 it ships. Frame pacing seems to be tied to GPU utilization. |
+| Final Fantasy VII Rebirth | ✅ | 6x, Dynamic | O, S | |
+| Grand Theft Auto V Enhanced | ✅ | 6x, Dynamic | O, S | |
+| Metal Eden | ✅ | 6x, Dynamic | O, D | |
+| Resident Evil Requiem | ✅ | 6x, Dynamic | O, S | |
+| RoboCop: Rogue City - Unfinished Business | ✅ | 6x, Dynamic | O, D | |
+| Satisfactory | ✅ | 6x, Dynamic | O, D | |
+| The Elder Scrolls IV: Oblivion Remastered | ✅ | 6x, Dynamic | O, D | |
+| The Witcher 3: Wild Hunt - Remastered | ✅ | 6x, Dynamic | | |
 
-> [!NOTE]
-> The NVIDIA App override is **DLSS Override - Frame Generation** set to **Latest**. Games marked "Needed" ship a version
-> older than 310.7.
+| Setup | Meaning |
+|---|---|
+| O | Set **DLSS Override - Frame Generation** to **Latest** in the NVIDIA App. The game ships a version older than 310.7. |
+| S | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
+| D | Gets the latest Streamline from NVIDIA's driver, so you don't need to update it. |
 
 > [!NOTE]
 > To update Streamline, replace all of the game's `sl.*.dll` files with ones from
