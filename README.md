@@ -32,17 +32,17 @@ Games that aren't in this table may still work. They just haven't been tested.
 
 | Game | Working | Multipliers tested | Setup | Notes |
 |---|---|---|---|---|
-| Black Myth: Wukong | ✅ | 6x, Dynamic | O, S | |
-| Clair Obscur: Expedition 33 | ✅ | 6x, Dynamic | O, D | |
-| Cyberpunk 2077 | ✅ | 6x, Dynamic | O, D | |
-| DOOM: The Dark Ages | ✅ | 6x | S | Stutters above 2x with the Streamline 2.11.1 it ships. Frame pacing seems to be tied to GPU utilization. |
-| Final Fantasy VII Rebirth | ✅ | 6x, Dynamic | O, S | |
-| Grand Theft Auto V Enhanced | ✅ | 6x, Dynamic | O, S | |
-| Metal Eden | ✅ | 6x, Dynamic | O, D | |
-| Resident Evil Requiem | ✅ | 6x, Dynamic | O, S | |
-| RoboCop: Rogue City - Unfinished Business | ✅ | 6x, Dynamic | O, D | |
-| Satisfactory | ✅ | 6x, Dynamic | O, D | |
-| The Elder Scrolls IV: Oblivion Remastered | ✅ | 6x, Dynamic | O, D | |
+| Black Myth: Wukong | ✅ | 6x, Dynamic | [O], [S] | |
+| Clair Obscur: Expedition 33 | ✅ | 6x, Dynamic | [O], [D] | |
+| Cyberpunk 2077 | ✅ | 6x, Dynamic | [O], [D] | |
+| DOOM: The Dark Ages | ✅ | 6x | [S] | Stutters above 2x with the Streamline 2.11.1 it ships. Frame pacing seems to be tied to GPU utilization. |
+| Final Fantasy VII Rebirth | ✅ | 6x, Dynamic | [O], [S] | |
+| Grand Theft Auto V Enhanced | ✅ | 6x, Dynamic | [O], [S] | |
+| Metal Eden | ✅ | 6x, Dynamic | [O], [D] | |
+| Resident Evil Requiem | ✅ | 6x, Dynamic | [O], [S] | |
+| RoboCop: Rogue City - Unfinished Business | ✅ | 6x, Dynamic | [O], [D] | |
+| Satisfactory | ✅ | 6x, Dynamic | [O], [D] | |
+| The Elder Scrolls IV: Oblivion Remastered | ✅ | 6x, Dynamic | [O], [D] | |
 | The Witcher 3: Wild Hunt - Remastered | ✅ | 6x, Dynamic | | |
 
 | Setup | Meaning |
@@ -50,6 +50,10 @@ Games that aren't in this table may still work. They just haven't been tested.
 | O | Set **DLSS Override - Frame Generation** to **Latest** in the NVIDIA App. The game ships a version older than 310.7. |
 | S | Update Streamline to 2.14.16 or newer for 6x and Dynamic. |
 | D | Gets the latest Streamline from NVIDIA's driver, so you don't need to update it. |
+
+[O]: #compatibility "Set DLSS Override - Frame Generation to Latest in the NVIDIA App. The game ships a version older than 310.7."
+[S]: #compatibility "Update Streamline to 2.14.16 or newer for 6x and Dynamic."
+[D]: #compatibility "Gets the latest Streamline from NVIDIA's driver, so you don't need to update it."
 
 > [!NOTE]
 > To update Streamline, replace all of the game's `sl.*.dll` files with ones from
